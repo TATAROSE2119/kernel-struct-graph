@@ -42,6 +42,14 @@ native worker evidence before uploading any platform package.
 After Marketplace upload succeeds, the workflow creates `v0.11.0` as a GitHub
 prerelease, attaches the same VSIX files and includes SHA256 checksums.
 
+## Inspect Marketplace validation
+
+Run the same workflow with **operation = status** to read publisher-side version
+and target-platform validation records. It uses the existing Trusted Publishing
+identity, does not upload packages, and saves `marketplace-status.json` without
+credentials. A main-branch commit starting with `Inspect Marketplace` also runs
+this inspection without rebuilding the native packages.
+
 ## Local preparation
 
 ```bash
