@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a reproducible parsing, graph, installation or export problem.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Extension version
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Extension host OS and CPU
+      description: Include whether the source workspace is local, WSL or Remote SSH.
+      placeholder: Linux x64, WSL Ubuntu / macOS ARM64 local
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction and expected behavior
+      description: A small C example and relevant compile flags are helpful. Remove private source and machine-specific data.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Environment check and diagnostics
+      description: Run Check Parser Environment and include relevant sanitized errors from the Kernel Struct Graph output channel.
+      render: text

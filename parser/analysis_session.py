@@ -1,0 +1,74 @@
+"""Bounded, dependency-aware libclang translation-unit cache for one worker."""
+from collections import OrderedDict
+import hashlib
+import json
+import os
+from pathlib import Path
+
+
+def stamp(path):
+    try:
+        info = os.stat(path)
+        return [str(info.st_mtime_ns), str(info.st_size)]
+    except OSError:
+        return None
+
+
+def dependency_paths(tu, arguments, unsaved):
+    files = {os.path.realpath(tu.spelling)} | {os.path.realpath(item.include.name) for item in tu.get_includes()}
+    paths = set(files - set(unsaved))
+    paths.update(str(Path(file).parent) for file in files)
+    for index, arg in enumerate(arguments):
+        if arg in ('-I', '-isystem', '-iquote', '-idirafter') and index + 1 < len(arguments):
+            paths.add(os.path.abspath(arguments[index + 1]))
+        elif arg.startswith('-I') and len(arg) > 2:
+            paths.add(os.path.abspath(arg[2:]))
+    return {path: stamp(path) for path in sorted(paths)}
+
+
+class AnalysisSession:
+    def __init__(self, limit=3):
+        self.limit = limit
+        self.units = OrderedDict()
+        self.index = None
+        self.library = None
+        self.parse_count = 0
+        self.cache_hits = 0
+        self.catalog_hits = 0
+
+    def configure(self, c, library=None):
+        if self.index is not None:
+            if library != self.library:
+                raise RuntimeError('libclang 配置已变化，需要重新启动解析服务。')
+            return
+        from runtime_support import check_packaged_runtime
+        check_packaged_runtime(library)
+        if library:
+            c.Config.set_library_file(library)
+        self.index = c.Index.create()
+        self.library = library
+
+    def translation_unit(self, file, arguments, unsaved, options=0):
+        key = hashlib.sha256(json.dumps([os.getcwd(), file, arguments, options,
+            sorted((name, hashlib.sha256(content.encode()).hexdigest()) for name, content in unsaved.items())], sort_keys=True).encode()).hexdigest()
+        cached = self.units.get(key)
+        if cached and all(stamp(path) == value for path, value in cached['dependencies'].items()):
+            self.cache_hits += 1
+            self.units.move_to_end(key)
+            return cached
+        tu = self.index.parse(file, args=arguments, unsaved_files=list(unsaved.items()), options=options)
+        self.parse_count += 1
+        entry = {'tu': tu, 'dependencies': dependency_paths(tu, arguments, unsaved), 'catalog': None}
+        self.units[key] = entry
+        self.units.move_to_end(key)
+        while len(self.units) > self.limit:
+            self.units.popitem(last=False)
+        return entry
+
+    def invalidate(self):
+        self.units.clear()
+
+    def statistics(self):
+        return {'servicePid': os.getpid(), 'parseCount': self.parse_count,
+                'tuCacheHits': self.cache_hits, 'catalogCacheHits': self.catalog_hits,
+                'cachedTranslationUnits': len(self.units)}

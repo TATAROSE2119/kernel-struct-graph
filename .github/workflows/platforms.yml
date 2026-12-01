@@ -1,0 +1,88 @@
+name: Native platform validation
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: linux-x64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+          - runner: macos-15-intel
+            target: darwin-x64
+          - runner: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Linux compiler and optional DWARF tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang binutils dwarves xvfb
+      - name: macOS compiler
+        if: runner.os == 'macOS'
+        run: echo 'KSG_CLANG=/usr/bin/clang' >> "$GITHUB_ENV"
+      - name: Install development dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r parser/requirements.txt
+          npm ci
+      - name: Unit and native parser tests
+        run: |
+          npm test
+          npm run test:parser
+      - name: Build native VSIX
+        env:
+          RELEASE_BUILD: ${{ inputs.release }}
+        run: |
+          if [ "$RELEASE_BUILD" = 'true' ]; then
+            npm run package -- --target ${{ matrix.target }} --release --pre-release
+          else
+            npm run package -- --target ${{ matrix.target }}
+          fi
+      - name: Verify and run the packaged parser
+        run: .venv/bin/python scripts/verify-package.py artifacts/kernel-struct-graph-*-$(node -p 'process.platform+"-"+process.arch').vsix --target ${{ matrix.target }} --smoke
+      - name: Browser dependencies
+        run: npx playwright install --with-deps chromium
+      - name: Installed extension in real VS Code (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:extension
+      - name: Installed extension in real VS Code (macOS)
+        if: runner.os == 'macOS'
+        run: npm run test:extension
+      - name: Webview, source analysis and clipboard tests
+        run: npm run test:e2e -- --workers=2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-struct-graph-${{ matrix.target }}
+          path: |
+            artifacts/*.vsix
+            artifacts/*.verification.json
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: failure-${{ matrix.target }}
+          path: test-results/

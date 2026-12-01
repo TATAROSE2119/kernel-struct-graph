@@ -1,0 +1,246 @@
+{
+  "name": "kernel-struct-graph",
+  "displayName": "Kernel Struct Graph",
+  "description": "Explore C structs and Linux kernel layouts with interactive type maps, source navigation, persistent indexes, and image export.",
+  "version": "0.11.0",
+  "publisher": "TATAROSE",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.106.0",
+    "node": ">=20.19.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "main": "./dist/extension.cjs",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "kernelStructGraph",
+          "title": "Struct Map",
+          "icon": "media/struct-map.svg"
+        }
+      ]
+    },
+    "views": {
+      "kernelStructGraph": [
+        {
+          "type": "webview",
+          "id": "kernelStructGraph.map",
+          "name": "Struct Map"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "kernelStructGraph.viewStructMap",
+        "title": "View Struct Map",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.open",
+        "title": "Open Struct Graph",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.openDemo",
+        "title": "Open Demo Graph",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.back",
+        "title": "Back in Struct Map",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.forward",
+        "title": "Forward in Struct Map",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.analyzeFile",
+        "title": "Analyze Current C File",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.buildIndex",
+        "title": "Build Workspace Struct Index",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.validateBackend",
+        "title": "Validate Kernel Backend",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.findType",
+        "title": "Find Indexed Struct",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.findOwners",
+        "title": "Find Struct Owners",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.queryRelations",
+        "title": "Query Kernel Relations",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.traceMember",
+        "title": "Trace Member Flow",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.analyzeRelations",
+        "title": "Analyze Kernel Relations in Current File",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.verifyBinary",
+        "title": "Verify Layout with DWARF or BTF",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.exportImage",
+        "title": "Export Struct Map Image",
+        "category": "Kernel Struct Graph"
+      },
+      {
+        "command": "kernelStructGraph.checkEnvironment",
+        "title": "Check Parser Environment",
+        "category": "Kernel Struct Graph"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "kernelStructGraph.viewStructMap",
+          "when": "resourceExtname =~ /\\.(c|h)$/i",
+          "group": "navigation@10"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "kernelStructGraph.analyzeFile",
+          "when": "resourceExtname =~ /\\.(c|h)$/i",
+          "group": "navigation@10"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Kernel Struct Graph",
+      "properties": {
+        "kernelStructGraph.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Python interpreter. The installation includes libclang bindings. Empty: prefer workspace/extension .venv, then python3. Supports ${workspaceFolder}."
+        },
+        "kernelStructGraph.clangPath": {
+          "type": "string",
+          "default": "clang",
+          "description": "Clang driver used to locate builtin C headers. Default also detects Homebrew LLVM on macOS."
+        },
+        "kernelStructGraph.libclangPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a libclang shared library matching the Python bindings. Empty uses the bundled libclang 18 library."
+        },
+        "kernelStructGraph.clangArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra C parsing arguments appended after the selected compile command. Relative paths use its directory (workspace directory in manual mode)."
+        },
+        "kernelStructGraph.compilationDatabasePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to compile_commands.json or its directory. Supports ${workspaceFolder}. Empty discovers the nearest compile_commands.json or build/compile_commands.json."
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Demo graphs are available; local Python/Clang parsing requires a trusted workspace.",
+      "restrictedConfigurations": [
+        "kernelStructGraph.pythonPath",
+        "kernelStructGraph.clangPath",
+        "kernelStructGraph.libclangPath",
+        "kernelStructGraph.clangArgs",
+        "kernelStructGraph.compilationDatabasePath"
+      ]
+    }
+  },
+  "scripts": {
+    "check": "tsc --noEmit && tsc --noEmit -p webview/tsconfig.json",
+    "build": "npm run check && node scripts/build.mjs && vite build --config webview/vite.config.ts",
+    "watch:extension": "node scripts/build.mjs --watch",
+    "watch:webview": "vite build --config webview/vite.config.ts --watch",
+    "dev": "vite --config webview/vite.config.ts --host 127.0.0.1",
+    "test": "vitest run",
+    "test:parser": "node scripts/test-parser.mjs",
+    "test:kernel": "node scripts/test-kernel.mjs",
+    "test:kernel-source": "node scripts/test-kernel-source.mjs",
+    "test:e2e": "playwright test",
+    "vscode:prepublish": "npm run build",
+    "package": "node scripts/package.mjs",
+    "test:backend": "node scripts/test-backend.mjs",
+    "package:all": "node scripts/package.mjs --all",
+    "package:preview": "node scripts/package.mjs --all --pre-release --release",
+    "release:check": "node scripts/release-check.mjs",
+    "test:extension": "node scripts/test-extension.mjs"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
+    "@xyflow/react": "^12.12.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.0",
+    "@types/node": "^20.19.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/vscode": "1.100.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "@vscode/test-electron": "2.5.2",
+    "@vscode/vsce": "3.2.2",
+    "esbuild": "^0.27.0",
+    "typescript": "~5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.4"
+  },
+  "author": {
+    "name": "TATAROSE2119"
+  },
+  "preview": true,
+  "icon": "media/icon.png",
+  "keywords": [
+    "linux",
+    "kernel",
+    "struct",
+    "clang",
+    "memory layout",
+    "visualization",
+    "C"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TATAROSE2119/kernel-struct-graph.git"
+  },
+  "homepage": "https://github.com/TATAROSE2119/kernel-struct-graph#readme",
+  "bugs": {
+    "url": "https://github.com/TATAROSE2119/kernel-struct-graph/issues"
+  }
+}

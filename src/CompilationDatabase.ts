@@ -1,0 +1,223 @@
+import { createHash } from 'node:crypto';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import type { CompilationContext } from '../shared/types';
+
+export interface CompileEntry {
+  index: number;
+  file: string;
+  directory: string;
+  output?: string;
+  arguments: string[];
+}
+
+export interface CompileDatabase {
+  path: string;
+  fingerprint: string;
+  entries: CompileEntry[];
+}
+
+export class CompilationDatabaseError extends Error {}
+
+/** Tokenize only: commands from a database are never evaluated by a shell. */
+export function splitCommand(command: string, responseFile = false): string[] {
+  const tokens: string[] = [];
+  let token = '';
+  let active = false;
+  let quote = '';
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i]!;
+    if (quote === "'") {
+      if (char === "'") quote = ''; else token += char;
+      continue;
+    }
+    if (char === '\\') {
+      const next = command[++i];
+      if (next === undefined) throw new CompilationDatabaseError('编译命令末尾有不完整的转义。');
+      if (quote === '"' && !['"', '\\', '$', '`', '\n'].includes(next)) token += '\\';
+      if (next !== '\n') token += next;
+      active = true;
+      continue;
+    }
+    if (char === '"') { quote = quote === '"' ? '' : '"'; active = true; continue; }
+    if (!quote && char === "'") { quote = "'"; active = true; continue; }
+    if (!responseFile && (char === '$' || char === '`' || (!quote && /[;&|<>]/.test(char)))) {
+      throw new CompilationDatabaseError('编译记录含有 shell 展开、重定向或复合命令；请生成 arguments 数组格式的编译数据库。');
+    }
+    if (!quote && /\s/.test(char)) {
+      if (active) { tokens.push(token); token = ''; active = false; }
+    } else { token += char; active = true; }
+  }
+  if (quote) throw new CompilationDatabaseError('编译命令的引号不完整。');
+  if (active) tokens.push(token);
+  return tokens;
+}
+
+export async function findCompilationDatabase(file: string, workspace: string, configured = ''): Promise<string | undefined> {
+  if (configured) {
+    const candidate = isAbsolute(configured) ? configured : resolve(workspace, configured);
+    const info = await stat(candidate).catch(() => undefined);
+    if (!info) throw new CompilationDatabaseError(`找不到配置的编译数据库：${candidate}`);
+    const result = info.isDirectory() ? join(candidate, 'compile_commands.json') : candidate;
+    if (!(await stat(result).catch(() => undefined))?.isFile()) throw new CompilationDatabaseError(`找不到编译数据库：${result}`);
+    return result;
+  }
+  let directory = dirname(file);
+  for (;;) {
+    for (const candidate of [join(directory, 'compile_commands.json'), join(directory, 'build', 'compile_commands.json')]) {
+      if ((await stat(candidate).catch(() => undefined))?.isFile()) return candidate;
+    }
+    if (directory === workspace || dirname(directory) === directory) return undefined;
+    directory = dirname(directory);
+  }
+}
+
+export class CompilationDatabaseReader {
+  private cached?: { path: string; stamp: string; database: CompileDatabase };
+
+  async read(path: string): Promise<CompileDatabase> {
+    const info = await stat(path, { bigint: true });
+    const stamp = `${info.mtimeNs}:${info.size}`;
+    if (this.cached?.path === path && this.cached.stamp === stamp) return this.cached.database;
+    const content = await readFile(path, 'utf8');
+    let data: unknown;
+    try { data = JSON.parse(content.replace(/^\uFEFF/, '')); }
+    catch { throw new CompilationDatabaseError(`编译数据库不是有效 JSON：${path}`); }
+    if (!Array.isArray(data)) throw new CompilationDatabaseError('compile_commands.json 顶层必须是数组。');
+    const entries: CompileEntry[] = [];
+    for (const [index, value] of data.entries()) {
+      if (typeof value !== 'object' || value === null || typeof value.file !== 'string' || typeof value.directory !== 'string') {
+        throw new CompilationDatabaseError(`编译数据库第 ${index + 1} 条记录缺少 file / directory。`);
+      }
+      // Do not interpret assembly or C++ entries while analyzing a C project.
+      if (!/\.(c|h)$/i.test(value.file)) continue;
+      const directory = resolve(dirname(path), value.directory);
+      let args: string[];
+      if (value.arguments !== undefined) {
+        if (!Array.isArray(value.arguments) || !value.arguments.length || !value.arguments.every((arg: unknown) => typeof arg === 'string')) {
+          throw new CompilationDatabaseError(`编译数据库第 ${index + 1} 条记录的 arguments 必须为非空字符串数组。`);
+        }
+        args = value.arguments;
+      } else if (typeof value.command === 'string') {
+        // Defer tokenization so a malformed, unrelated command cannot mask an exact match.
+        args = [];
+      } else throw new CompilationDatabaseError(`编译数据库第 ${index + 1} 条记录缺少 arguments / command。`);
+      const entry: CompileEntry = { index, file: resolve(directory, value.file), directory,
+        output: typeof value.output === 'string' ? value.output : undefined, arguments: args };
+      if (!args.length) Object.defineProperty(entry, 'arguments', { get: () => splitCommand(value.command), enumerable: true });
+      entries.push(entry);
+    }
+    const database = { path, fingerprint: createHash('sha256').update(content).digest('hex'), entries };
+    this.cached = { path, stamp, database };
+    return database;
+  }
+
+  async matching(database: CompileDatabase, file: string): Promise<CompileEntry[]> {
+    const canonical = await realpath(file).catch(() => resolve(file));
+    const exact = database.entries.filter((entry) => entry.file === resolve(file) || entry.file === canonical);
+    if (exact.length) return exact;
+    // Canonicalize only on a miss. Most kernel databases use absolute paths already.
+    const same = await Promise.all(database.entries.map(async (entry) => (await realpath(entry.file).catch(() => entry.file)) === canonical));
+    return database.entries.filter((_, index) => same[index]);
+  }
+}
+
+const valuedFlags = new Set(['-I', '-D', '-U', '-isystem', '-iquote', '-idirafter', '-include', '-imacros',
+  '-include-pch', '-isysroot', '--sysroot', '-target', '--target', '-resource-dir', '-x', '-std', '-B',
+  '--gcc-toolchain', '-gcc-toolchain', '-iprefix', '-iwithprefix', '-iwithprefixbefore', '-isystem-after',
+  '-arch', '-F', '-iframework', '-iframeworkwithsysroot', '-Xclang', '-Xpreprocessor']);
+const outputFlags = new Set(['-o', '-MF', '-MT', '-MQ', '-MJ', '-serialize-diagnostics', '--serialize-diagnostics']);
+const actionFlags = new Set(['-c', '-S', '-E', '-M', '-MM', '-MD', '-MMD', '-MP', '-MG', '-fsyntax-only']);
+const gccCodegenFlags = new Set(['-fconserve-stack', '-fno-var-tracking-assignments', '-fno-allow-store-data-races',
+  '-fno-inline-functions-called-once', '-femit-struct-debug-baseonly', '-mindirect-branch-register',
+  '-mindirect-branch-cs-prefix', '-mrecord-mcount']);
+
+async function expandResponseFiles(args: string[], directory: string, dependencies: Set<string>, stack: string[] = []): Promise<string[]> {
+  const result: string[] = [];
+  for (const arg of args) {
+    if (!arg.startsWith('@')) { result.push(arg); continue; }
+    const file = resolve(directory, arg.slice(1));
+    if (stack.includes(file) || stack.length >= 8) throw new CompilationDatabaseError(`响应文件存在循环或嵌套过深：${file}`);
+    let content: string;
+    try { content = await readFile(file, 'utf8'); }
+    catch { throw new CompilationDatabaseError(`无法读取编译响应文件：${file}`); }
+    dependencies.add(file);
+    result.push(...await expandResponseFiles(splitCommand(content, true), directory, dependencies, [...stack, file]));
+  }
+  return result;
+}
+
+export async function normalizeCompileEntry(database: CompileDatabase, entry: CompileEntry, extra: string[] = []): Promise<{ arguments: string[]; context: CompilationContext }> {
+  const responseFiles = new Set<string>();
+  const tokens = await expandResponseFiles([...entry.arguments, ...extra], entry.directory, responseFiles);
+  while (tokens.length && ['ccache', 'sccache', 'distcc'].includes(basename(tokens[0]!))) tokens.shift();
+  const compiler = tokens.shift();
+  if (!compiler || compiler.startsWith('-') || compiler === 'env' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(compiler)) {
+    throw new CompilationDatabaseError('无法识别编译器或包装命令；请使用直接的 C 编译命令，不要包含 env / shell 脚本。');
+  }
+  const compilerName = basename(compiler);
+  if (!/(?:^|-)(?:clang|gcc|cc)(?:-\d+(?:\.\d+)*)?$/.test(compilerName)) {
+    throw new CompilationDatabaseError(`暂不支持该编译器记录：${compilerName}。支持 Clang/GCC 的 C 编译记录。`);
+  }
+  const args: string[] = [];
+  const removed: string[] = [];
+  const original = tokens;
+  for (let index = 0; index < original.length; index++) {
+    const arg = original[index]!;
+    if (/^-f(?:pass-)?plugin(?:[=-]|$)/.test(arg) || ['-load', '-plugin', '-add-plugin'].includes(arg)) {
+      throw new CompilationDatabaseError('编译记录包含编译器插件，可能改变结构体布局（如 GCC RANDSTRUCT）。不能直接用 libclang 重现，请使用匹配的 Clang 构建记录。');
+    }
+    if (outputFlags.has(arg) || ['-Xassembler', '-Xlinker', '-mllvm'].includes(arg)) {
+      if (original[index + 1] === undefined) throw new CompilationDatabaseError(`编译参数 ${arg} 缺少值。`);
+      removed.push(arg, original[++index]!); continue;
+    }
+    if (actionFlags.has(arg) || gccCodegenFlags.has(arg) || /^-(?:MF|MT|MQ|MJ).+/.test(arg)
+      || /^-o.+/.test(arg) || /^-Wp,-M(?:MD|D),[^,]+$/.test(arg) || /^-W[al],/.test(arg)
+      || /^-Werror(?:=|$)/.test(arg) || /^-m(?:indirect-branch|function-return)=/.test(arg)
+      || /^-m(?:preferred|incoming)-stack-boundary=\d+$/.test(arg)
+      || /^--param=allow-store-data-races=/.test(arg)) {
+      removed.push(arg); continue;
+    }
+    if (valuedFlags.has(arg)) {
+      const value = original[++index];
+      if (value === undefined) throw new CompilationDatabaseError(`编译参数 ${arg} 缺少值。`);
+      if (arg === '-Xclang' && (['-load', '-plugin', '-add-plugin'].includes(value) || /^-f(?:pass-)?plugin/.test(value))) {
+        throw new CompilationDatabaseError('不支持编译器插件加载参数；请使用不依赖插件的 Clang 构建上下文。');
+      }
+      if (arg === '-x' && !['c', 'c-header', 'cpp-output'].includes(value)) throw new CompilationDatabaseError(`当前只支持 C 编译上下文，记录中的语言为 ${value}。`);
+      args.push(arg, value); continue;
+    }
+    if (arg === '--') continue;
+    if (arg.startsWith('-fsanitize=') && arg.slice('-fsanitize='.length).split(',').includes('bounds-strict')) {
+      removed.push(arg);
+      const supported = arg.slice('-fsanitize='.length).split(',').filter((value) => value !== 'bounds-strict');
+      if (supported.length) args.push(`-fsanitize=${supported.join(',')}`);
+      continue;
+    }
+    if (!arg.startsWith('-')) {
+      const input = resolve(entry.directory, arg);
+      const sameFile = input === entry.file || (await realpath(input).catch(() => input)) === (await realpath(entry.file).catch(() => entry.file));
+      if (sameFile) { removed.push(arg); continue; }
+      throw new CompilationDatabaseError(`无法解释额外输入参数：${arg}。请检查编译记录或使用 arguments 数组。`);
+    }
+    args.push(arg);
+  }
+  const crossTarget = compilerName.match(/^(.+)-(?:gcc|clang)(?:-\d+(?:\.\d+)*)?$/)?.[1];
+  if (crossTarget && !args.some((arg) => ['--target', '-target'].includes(arg) || /^--?target=/.test(arg))) args.unshift(`--target=${crossTarget}`);
+  const kernel = args.some((arg, index) => /^-D__KERNEL__(?:=|$)/.test(arg) || (arg === '-D' && /^__KERNEL__(?:=|$)/.test(args[index + 1] ?? '')));
+  if (kernel && !args.some((arg) => ['--target', '-target'].includes(arg) || /^--?target=/.test(arg))) {
+    // Kernel databases describe a Linux target even when opened on macOS.
+    const paths = args.flatMap((arg, index) => arg === '-I' || ['-isystem', '-iquote', '-idirafter'].includes(arg) ? [args[index + 1] ?? ''] : arg.startsWith('-I') ? [arg.slice(2)] : []).join(' ').replaceAll('\\', '/');
+    const target = /(?:^|\/|\s)arch\/arm64\//.test(paths) ? 'aarch64-unknown-linux-gnu'
+      : /(?:^|\/|\s)arch\/x86\//.test(paths) && args.includes('-m64') ? 'x86_64-unknown-linux-gnu'
+        : /(?:^|\/|\s)arch\/x86\//.test(paths) && args.includes('-m32') ? 'i386-unknown-linux-gnu' : undefined;
+    if (!target) throw new CompilationDatabaseError('内核编译记录没有明确的 Linux 目标架构。请在 kernelStructGraph.clangArgs 设置 --target，例如 --target=x86_64-unknown-linux-gnu；不会使用当前主机 ABI 猜测内核布局。');
+    args.unshift(`--target=${target}`);
+  }
+  if (!args.some((arg) => arg === '-x' || /^-x(?:c|cpp-output)/.test(arg))) args.unshift('-x', 'c');
+  if (!args.some((arg) => arg === '-std' || arg.startsWith('-std='))) args.push('-std=gnu11');
+  args.push('-fsyntax-only');
+  return { arguments: args, context: { mode: 'database', database: database.path, databaseFingerprint: database.fingerprint,
+    directory: entry.directory, translationUnit: entry.file, compiler, output: entry.output,
+    removedArguments: removed, responseFiles: [...responseFiles] } };
+}

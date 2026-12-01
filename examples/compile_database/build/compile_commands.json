@@ -1,0 +1,14 @@
+[
+  {
+    "directory": ".",
+    "file": "../driver.c",
+    "arguments": ["clang", "-I../include", "-include", "include/generated/autoconf.h", "--target=x86_64-unknown-linux-gnu", "-c", "../driver.c", "-o", "driver64.o", "-MMD", "-MF", "driver64.d"],
+    "output": "driver64.o"
+  },
+  {
+    "directory": ".",
+    "file": "../driver.c",
+    "command": "clang -I../include -include include/generated/autoconf.h --target=i386-unknown-linux-gnu -c ../driver.c -o driver32.o",
+    "output": "driver32.o"
+  }
+]

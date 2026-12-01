@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, rm, writeFile, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { ClangParser, type ClangRequest } from '../../src/ClangParser';
+import { CompilationDatabaseReader, normalizeCompileEntry } from '../../src/CompilationDatabase';
+
+const local = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+const python = process.env.KSG_PYTHON || (existsSync(local) ? local : 'python3');
+const script = resolve('parser/clang_parser.py');
+let directory: string;
+beforeEach(async () => { directory = await realpath(await mkdtemp(join(tmpdir(), 'struct-graph-test-'))); });
+afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
+
+function request(content: string): ClangRequest {
+  return { filePath: join(directory, 'source with spaces.c'), content, arguments: ['-x', 'c', '-std=gnu11'],
+    clangPath: process.env.KSG_CLANG || 'clang', cwd: directory, unsavedFiles: [] };
+}
+
+describe('real Python/libclang subprocess bridge', () => {
+  it('keeps semantic selections separate in the cache for the same unsaved source', async () => {
+    const source = '/* 中文 🧩 */ struct a { int n; }; struct b { struct a child; }; void f(struct b *ptr) { (void)ptr; (void)ptr->child; }';
+    const input = request(source);
+    const parser = new ClangParser(python, script);
+    const pointer = { ...input, target: { offsetBytes: Buffer.byteLength(source.slice(0, source.indexOf('(void)ptr') + 6), 'utf8') } };
+    const member = { ...input, target: { offsetBytes: Buffer.byteLength(source.slice(0, source.lastIndexOf('child')), 'utf8') } };
+    const [a, b] = await Promise.all([parser.parse(pointer), parser.parse(member)]);
+    expect(a.selection?.status).toBe('resolved');
+    expect(a.dataset.structs.find((record) => record.id === a.dataset.rootId)?.name).toBe('b');
+    expect(b.dataset.structs.find((record) => record.id === b.dataset.rootId)?.name).toBe('a');
+    expect(await parser.parse(pointer)).toBe(a);
+    expect(await parser.parse(member)).toBe(b);
+  });
+
+  it('resolves an inline header variable through its C translation unit even without records defined in that header', async () => {
+    await writeFile(join(directory, 'types.h'), 'struct imported { long n; };');
+    const file = join(directory, 'api.h');
+    const content = '#include "types.h"\nstatic inline void inspect(struct imported *ptr) { (void)ptr; }';
+    const translationUnit = join(directory, 'source.c');
+    await writeFile(translationUnit, '#include "api.h"');
+    const input = { ...request(content), filePath: file, translationUnit,
+      target: { offsetBytes: content.indexOf('(void)ptr') + '(void)'.length } };
+    const result = await new ClangParser(python, script).parse(input);
+    expect(result.selection?.status).toBe('resolved');
+    const selected = result.dataset.structs.find((record) => record.id === result.dataset.rootId)!;
+    expect(selected.name).toBe('imported');
+    expect(selected.source?.file).toBe(join(directory, 'types.h'));
+    expect(selected.sizeBits).toBe(64);
+  });
+  it('shares parsing work and invalidates its cache when an included file changes', async () => {
+    const header = join(directory, 'types.h');
+    await writeFile(header, 'struct item { char value; };');
+    const input = request('#include "types.h"\nstruct root { struct item value; };');
+    const parser = new ClangParser(python, script);
+    const [first, concurrent] = await Promise.all([parser.parse(input), parser.parse(input)]);
+    expect(first).toBe(concurrent);
+    expect(await parser.parse(input)).toBe(first);
+    const root = first.dataset.structs.find((struct) => struct.name === 'root')!;
+    expect(root.sizeBits).toBe(8);
+    await writeFile(header, 'struct item { long value; };');
+    const changed = await parser.parse(input);
+    expect(changed.dataset.structs.find((struct) => struct.name === 'root')!.sizeBits).toBe(64);
+    expect(changed.dataset.id).not.toBe(first.dataset.id);
+    expect(changed.dataset.structs.find((struct) => struct.name === 'root')!.id).toBe(root.id);
+  });
+
+  it('reports Clang diagnostics and permits a corrected source to be parsed', async () => {
+    const parser = new ClangParser(python, script);
+    await expect(parser.parse(request('struct root { missing_type value; };'))).rejects.toThrow('Clang 解析失败');
+    const result = await parser.parse(request('/* 中文说明 */ struct root { int value; };'));
+    expect(result.dataset.dataSource).toBe('clang');
+    expect(result.dataset.structs[0]!.sizeBits).toBe(32);
+  });
+
+  it('handles cancellation and missing Python without an unhandled stdin error', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(new ClangParser(python, script).parse(request('struct root { int value; };'), controller.signal)).rejects.toThrow('取消');
+    await expect(new ClangParser(join(directory, 'missing-python'), script).parse(request('struct root { int value; };'))).rejects.toThrow('找不到 Python');
+  });
+
+  it('uses a database working directory, generated CONFIG and selected target for a header', async () => {
+    const databaseFile = resolve('examples/compile_database/build/compile_commands.json');
+    const db = await new CompilationDatabaseReader().read(databaseFile);
+    const file = resolve('examples/compile_database/include/device_model.h');
+    const { readFile } = await import('node:fs/promises');
+    const parser = new ClangParser(python, script);
+    const parseEntry = async (index: number) => {
+      const normalized = await normalizeCompileEntry(db, db.entries[index]!);
+      return parser.parse({ filePath: file, content: await readFile(file, 'utf8'), translationUnit: db.entries[index]!.file,
+        cwd: normalized.context.directory, arguments: normalized.arguments, compilation: normalized.context,
+        clangPath: 'clang', unsavedFiles: [] });
+    };
+    const wide = await parseEntry(0);
+    const narrow = await parseEntry(1);
+    expect(wide.dataset.structs.find((struct) => struct.name === 'model_driver')!.sizeBits).toBe(40 * 8);
+    expect(narrow.dataset.structs.find((struct) => struct.name === 'model_driver')!.sizeBits).toBe(24 * 8);
+    expect(wide.dataset.compilation!.configHeaders).toHaveLength(1);
+    expect(wide.dataset.compilation!.database).toBe(databaseFile);
+    expect(narrow.dataset.id).not.toBe(wide.dataset.id);
+    expect(wide.dataset.structs.find((struct) => struct.name === 'model_driver')!.id).toBe(narrow.dataset.structs.find((struct) => struct.name === 'model_driver')!.id);
+  });
+
+  it('invalidates the cached layout when a generated configuration header changes', async () => {
+    await mkdir(join(directory, 'include/generated'), { recursive: true });
+    const config = join(directory, 'include/generated/autoconf.h');
+    await writeFile(config, '#define CONFIG_SIZE 2\n');
+    const input = { ...request('struct root { int values[CONFIG_SIZE]; };'), arguments: ['-x', 'c', '-include', 'include/generated/autoconf.h'] };
+    const parser = new ClangParser(python, script);
+    const first = await parser.parse(input);
+    await writeFile(config, '#define CONFIG_SIZE 10\n');
+    const next = await parser.parse(input);
+    expect(next.dataset.structs[0]!.sizeBits).toBe(320);
+    expect(next.dataset.compilation!.configHeaders![0]!.sha256).not.toBe(first.dataset.compilation!.configHeaders![0]!.sha256);
+  });
+
+  it('rejects a selected translation unit that does not include the requested header', async () => {
+    const file = join(directory, 'unused.h');
+    const tu = join(directory, 'source.c');
+    await writeFile(tu, 'struct unrelated { int value; };');
+    const input = { ...request('struct expected { int value; };'), filePath: file, translationUnit: tu };
+    await expect(new ClangParser(python, script).parse(input)).rejects.toThrow('未包含');
+  });
+});

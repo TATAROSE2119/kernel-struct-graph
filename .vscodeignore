@@ -1,0 +1,15 @@
+**/*
+!package.json
+!README.md
+!CHANGELOG.md
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!dist/extension.cjs
+!dist/webview/assets/**
+!dist/parser/**
+!media/*.svg
+!media/*.png
+!parser/*.py
+!parser/requirements.txt
+!examples/*.c
+!examples/compile_database/**

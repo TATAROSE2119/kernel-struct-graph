@@ -1,0 +1,58 @@
+# Publishing the first preview
+
+Release identity:
+
+- Publisher: `TATAROSE`
+- Repository: `TATAROSE2119/kernel-struct-graph`
+- Version: `0.11.0`
+- License: MIT
+- Channel: Marketplace pre-release and GitHub prerelease
+
+## One-time Marketplace account setup
+
+In the publisher management page, open **TATAROSE → Trusted Publishing → Create**:
+
+| Field | Value |
+| --- | --- |
+| Policy name | `kernel-struct-graph-preview` |
+| Repository owner | `TATAROSE2119` |
+| Repository | `kernel-struct-graph` |
+| Workflow | `publish.yml` |
+| Environment | `marketplace-preview` |
+
+The publisher owner must complete this in their Microsoft account. Do not put
+passwords, PATs or access tokens in the repository or chat. The workflow requests
+an OIDC token using `id-token: write` and uses fixed `@vscode/vsce@4.1.1` on
+Node 22. Local packaging remains compatible with the project's development Node
+version and does not need a publishing credential.
+
+See the [official Trusted Publishing instructions](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing).
+
+## Release trigger and gates
+
+The **Validate and publish preview** workflow validates every main-branch push.
+Publishing is enabled only for a main-branch commit whose message starts with
+`Release `, or an explicit **Run workflow** invocation on the chosen revision.
+
+Every platform must first pass unit/parser tests, packaging, the real packaged
+worker, a real VS Code Extension Host check, and Webview regression tests.
+The publishing job rechecks archive identity, pre-release markers, licenses and
+native worker evidence before uploading any platform package.
+
+After Marketplace upload succeeds, the workflow creates `v0.11.0` as a GitHub
+prerelease, attaches the same VSIX files and includes SHA256 checksums.
+
+## Local preparation
+
+```bash
+npm ci
+python3 -m venv .venv
+.venv/bin/python -m pip install -r parser/requirements.txt
+npm run build
+npm run release:check
+npm run package:preview
+```
+
+Local cross-packaging validates archive/library formats. It does not satisfy the
+native runtime gates for foreign platforms. Inspect CI results before treating
+a platform as verified.

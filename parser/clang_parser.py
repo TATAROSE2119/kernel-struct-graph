@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""Read one JSON request from stdin; emit compiler-derived C record data as JSON.
+
+Function bodies are read on demand to resolve a source selection. This module
+never compiles, links or runs the input.
+All offsets and sizes in the public model are expressed in bits.
+"""
+
+import ctypes
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import sys
+import subprocess
+from functools import lru_cache
+from analysis_session import AnalysisSession
+from runtime_support import sdk_arguments, target_argument
+
+
+class ParseError(Exception):
+    def __init__(self, message, diagnostics=None):
+        super().__init__(message)
+        self.diagnostics = diagnostics or []
+
+
+@lru_cache(maxsize=4096)
+def canonical_path(filename):
+    return str(Path(filename).resolve())
+
+
+def location(cursor):
+    loc = cursor.location
+    if not loc.file:
+        return None
+    return {"file": canonical_path(loc.file.name), "line": loc.line,
+            "column": loc.column, "endLine": cursor.extent.end.line}
+
+
+def known_bits(byte_count):
+    return byte_count * 8 if byte_count >= 0 else None
+
+
+def checked_diagnostics(c, tu):
+    severity = {c.Diagnostic.Note: "note", c.Diagnostic.Warning: "warning",
+                c.Diagnostic.Error: "error", c.Diagnostic.Fatal: "fatal"}
+    diagnostics = []
+    for diagnostic in tu.diagnostics:
+        entry = {"severity": severity.get(diagnostic.severity, "note"), "message": diagnostic.spelling}
+        if diagnostic.location.file:
+            entry["source"] = {"file": canonical_path(diagnostic.location.file.name),
+                               "line": diagnostic.location.line, "column": diagnostic.location.column}
+        diagnostics.append(entry)
+    errors = [item for item in diagnostics if item["severity"] in ("error", "fatal")]
+    if errors:
+        raise ParseError("Clang 解析失败：" + errors[0]["message"] + "。请检查源码、-I、-D、语言标准与目标架构。", diagnostics)
+    return diagnostics
+
+
+def target_information(cindex, tu):
+    # libclang 18's Python wrapper omits these stable C APIs. Register their
+    # signatures explicitly against the same library used for the translation unit.
+    lib = cindex.conf.lib
+    lib.clang_getTranslationUnitTargetInfo.argtypes = [cindex.TranslationUnit]
+    lib.clang_getTranslationUnitTargetInfo.restype = ctypes.c_void_p
+    lib.clang_TargetInfo_getTriple.argtypes = [ctypes.c_void_p]
+    lib.clang_TargetInfo_getTriple.restype = cindex._CXString
+    lib.clang_TargetInfo_getTriple.errcheck = cindex._CXString.from_result
+    lib.clang_TargetInfo_getPointerWidth.argtypes = [ctypes.c_void_p]
+    lib.clang_TargetInfo_getPointerWidth.restype = ctypes.c_int
+    lib.clang_TargetInfo_dispose.argtypes = [ctypes.c_void_p]
+    lib.clang_TargetInfo_dispose.restype = None
+    lib.clang_getClangVersion.argtypes = []
+    lib.clang_getClangVersion.restype = cindex._CXString
+    lib.clang_getClangVersion.errcheck = cindex._CXString.from_result
+    info = lib.clang_getTranslationUnitTargetInfo(tu)
+    if not info:
+        raise ParseError("Clang 未返回目标架构信息。")
+    try:
+        return (lib.clang_TargetInfo_getTriple(info), lib.clang_TargetInfo_getPointerWidth(info),
+                lib.clang_getClangVersion())
+    finally:
+        lib.clang_TargetInfo_dispose(info)
+
+
+def analyze(request, session=None):
+    try:
+        from clang import cindex as c
+    except ImportError as error:
+        raise ParseError("缺少 libclang Python 依赖。请用所配置的 Python 安装 parser/requirements.txt。") from error
+
+    session = session or AnalysisSession()
+    try:
+        session.configure(c, request.get("libclangPath"))
+    except Exception as error:
+        raise ParseError(f"无法加载 libclang：{error}") from error
+
+    file_path = str(Path(request["filePath"]).resolve())
+    translation_unit = os.path.abspath(request.get("translationUnit", file_path))
+    arguments = list(request.get("arguments", ["-x", "c", "-std=gnu11"]))
+    kernel = any(re.match(r'^-D__KERNEL__(?:=|$)', arg) or (arg == '-D' and index + 1 < len(arguments) and re.match(r'^__KERNEL__(?:=|$)', arguments[index + 1])) for index, arg in enumerate(arguments))
+    if kernel and not target_argument(arguments):
+        raise ParseError('内核分析需要明确的目标架构，请通过编译数据库或 kernelStructGraph.clangArgs 设置 --target，避免使用宿主系统 ABI。')
+    arguments.extend(sdk_arguments(arguments))
+    # The PyPI libclang wheel ships the shared library, but no builtin C headers.
+    # Ask the configured driver for them instead of hardcoding an installation path.
+    if not any(arg == "-resource-dir" or arg.startswith("-resource-dir=") for arg in arguments):
+        try:
+            resource_dir = subprocess.check_output([request.get("clangPath", "clang"), "-print-resource-dir"], text=True, timeout=5).strip()
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ParseError("找不到可用的 Clang 驱动，请安装 clang 或配置 kernelStructGraph.clangPath。") from error
+        if not Path(resource_dir).is_dir():
+            raise ParseError("Clang 的 builtin headers 目录不存在，请检查 clangPath 或显式设置 -resource-dir。")
+        arguments.append(f"-resource-dir={resource_dir}")
+    unsaved = {str(Path(item["filePath"]).resolve()): item["content"] for item in request.get("unsavedFiles", [])}
+    if "content" in request:
+        unsaved[file_path] = request["content"]
+        if str(Path(translation_unit).resolve()) == file_path:
+            unsaved[translation_unit] = request["content"]
+    try:
+        declaration_entry = session.translation_unit(translation_unit, arguments, unsaved, c.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES)
+        tu = declaration_entry['tu']
+    except c.TranslationUnitLoadError as error:
+        raise ParseError("Clang 无法创建翻译单元。请检查文件路径与编译参数。") from error
+
+    diagnostics = checked_diagnostics(c, tu)
+
+    triple, pointer_width, version = target_information(c, tu)
+    record_kinds = {c.CursorKind.STRUCT_DECL, c.CursorKind.UNION_DECL}
+    array_kinds = {c.TypeKind.CONSTANTARRAY, c.TypeKind.INCOMPLETEARRAY, c.TypeKind.VARIABLEARRAY}
+    function_kinds = {c.TypeKind.FUNCTIONPROTO, c.TypeKind.FUNCTIONNOPROTO}
+    records = {}
+    aliases = {}
+    queue = []
+    functions = []
+    source_bytes = {path: content.encode('utf-8') for path, content in unsaved.items()}
+
+    def function_definition(cursor):
+        # Skip-function-bodies cursors lose is_definition(). Their extent ends
+        # at the signature; an immediately following body is still conclusive.
+        if cursor.is_definition():
+            return True
+        path = canonical_path(cursor.extent.end.file.name)
+        if path not in source_bytes:
+            source_bytes[path] = Path(path).read_bytes()
+        suffix = source_bytes[path][cursor.extent.end.offset:]
+        suffix = re.sub(rb'^(?:\s+|/\*.*?\*/|//[^\n]*(?:\n|$))*', b'', suffix, flags=re.S)
+        return suffix.startswith(b'{')
+
+    def record_id(cursor):
+        usr = cursor.get_usr()
+        if usr:
+            return usr
+        loc = location(cursor)
+        if not loc:
+            return f"builtin:{cursor.kind.name}:{cursor.type.spelling}"
+        return f"record:{loc['file']}:{loc['line']}:{loc['column']}"
+
+    def add_record(cursor):
+        if cursor.kind not in record_kinds:
+            return None
+        definition = cursor if cursor.is_definition() else cursor.get_definition()
+        if definition:
+            cursor = definition
+        key = record_id(cursor)
+        if key not in records:
+            if len(records) >= 10000:
+                raise ParseError("单个翻译单元的记录类型超过 10000，请选择包含范围较小的 C 文件。")
+            records[key] = cursor
+            queue.append(key)
+        return key
+
+    # Discover local and user-header definitions; referenced system types are
+    # added on demand below. IDs come from Clang USRs rather than type spelling.
+    if declaration_entry['catalog'] is None:
+        stack = list(tu.cursor.get_children())
+        while stack:
+            cursor = stack.pop()
+            if cursor.location.is_in_system_header and (not cursor.location.file or canonical_path(cursor.location.file.name) != file_path):
+                continue
+            if cursor.kind in record_kinds and cursor.is_definition():
+                add_record(cursor)
+            elif cursor.kind == c.CursorKind.FUNCTION_DECL and cursor.location.file and canonical_path(cursor.location.file.name) in (file_path, canonical_path(translation_unit)):
+                functions.append({'usr': cursor.get_usr(), 'name': cursor.spelling, 'source': location(cursor), 'definition': function_definition(cursor)})
+            elif cursor.kind == c.CursorKind.TYPEDEF_DECL:
+                declaration = cursor.underlying_typedef_type.get_canonical().get_declaration()
+                if declaration.kind in record_kinds:
+                    key = record_id(declaration.get_definition() or declaration)
+                    aliases.setdefault(key, []).append(cursor.spelling)
+            if cursor.kind in record_kinds or cursor.kind == c.CursorKind.TYPEDEF_DECL:
+                stack.extend(cursor.get_children())
+
+    def describe_field(field, field_index):
+        canonical = field.type.get_canonical()
+        value = canonical
+        depth = 0
+        array = canonical.kind in array_kinds
+        while value.kind in array_kinds or value.kind == c.TypeKind.POINTER:
+            if value.kind == c.TypeKind.POINTER:
+                depth += 1
+                value = value.get_pointee().get_canonical()
+            else:
+                value = value.element_type.get_canonical()
+
+        target = value.get_declaration() if value.kind == c.TypeKind.RECORD else None
+        kind = "scalar"
+        if field.is_bitfield():
+            kind = "bitfield"
+        elif array:
+            kind = "array"
+        elif depth:
+            kind = "function-pointer" if value.kind in function_kinds else "pointer"
+        elif target:
+            kind = "union" if target.kind == c.CursorKind.UNION_DECL else "embedded"
+
+        name = field.spelling
+        if not name or (field.is_anonymous() and "(anonymous" in name):
+            name = f"<anonymous {('union' if target and target.kind == c.CursorKind.UNION_DECL else 'field')} {field_index + 1}>"
+        result = {"id": f"field:{field_index}:{field.location.offset}", "name": name,
+                  "type": field.type.spelling, "kind": kind}
+        if canonical.spelling != field.type.spelling:
+            result["canonicalType"] = canonical.spelling
+        offset = field.get_field_offsetof()
+        if offset >= 0:
+            result["offsetBits"] = offset
+        size = field.get_bitfield_width() if field.is_bitfield() else known_bits(field.type.get_size())
+        if canonical.kind == c.TypeKind.INCOMPLETEARRAY:
+            size = 0  # C flexible array members contribute no storage to sizeof.
+            result["flexibleArray"] = True
+        if size is not None and size >= 0:
+            result["sizeBits"] = size
+        if depth:
+            result["pointerDepth"] = depth
+        if array:
+            count = canonical.get_array_size()
+            if count >= 0:
+                result["arrayLength"] = count
+            element_size = known_bits(canonical.element_type.get_size())
+            if element_size is not None:
+                result["elementSizeBits"] = element_size
+        if target:
+            result["targetStructId"] = add_record(target)
+            result["relationKind"] = "pointer" if depth else "embedded"
+        source = location(field)
+        if source:
+            result["source"] = source
+        return result
+
+    def describe_records():
+        output = []
+        while queue:
+            key = queue.pop(0)
+            cursor = records[key]
+            name = cursor.spelling
+            if not name or "(anonymous" in name or "(unnamed" in name:
+                name = (aliases.get(key) or [f"anonymous@{cursor.location.line}:{cursor.location.column}"])[0]
+            fields = [describe_field(field, i) for i, field in enumerate(cursor.type.get_fields())] if cursor.is_definition() else []
+            record = {"id": key, "name": name, "recordKind": "union" if cursor.kind == c.CursorKind.UNION_DECL else "struct",
+                      "layoutSource": "clang", "fields": fields}
+            source = location(cursor)
+            if source:
+                record["source"] = source
+            if not cursor.is_definition():
+                record["incomplete"] = True
+            for name, value in (("sizeBits", known_bits(cursor.type.get_size())), ("alignBits", known_bits(cursor.type.get_align()))):
+                if value is not None:
+                    record[name] = value
+            if aliases.get(key):
+                record["aliases"] = sorted(set(aliases[key]))
+            output.append(record)
+
+        return output
+
+    if declaration_entry['catalog'] is not None:
+        session.catalog_hits += 1
+        cached = declaration_entry['catalog']
+        records = dict(cached['records'])
+        aliases = {key: list(value) for key, value in cached['aliases'].items()}
+        queue.clear()
+        output = list(cached['output'])
+        functions = list(cached['functions'])
+    else:
+        output = describe_records()
+        declaration_entry['catalog'] = {'records': dict(records), 'aliases': {key: list(value) for key, value in aliases.items()}, 'output': list(output), 'functions': list(functions)}
+
+    selection = None
+    semantic_tu = None
+    if request.get("target") is not None:
+        target = request["target"]
+        offset = target.get("offsetBytes") if isinstance(target, dict) else None
+        source = unsaved.get(file_path)
+        if source is None:
+            source = Path(file_path).read_text()
+        if type(offset) is not int or not 0 <= offset < len(source.encode("utf-8")):
+            raise ParseError("光标字节位置不在当前源码缓冲区内。")
+
+        def select_type(unit):
+            file = unit.get_file(file_path)
+            if file is None:
+                return {"status": "unresolved", "message": "当前编译上下文未包含目标文件，请重新选择编译记录。"}
+            cursor = c.Cursor.from_location(unit, c.SourceLocation.from_offset(unit, file, offset))
+            supported = record_kinds | {
+                c.CursorKind.TYPE_REF, c.CursorKind.TYPEDEF_DECL, c.CursorKind.VAR_DECL,
+                c.CursorKind.PARM_DECL, c.CursorKind.FIELD_DECL, c.CursorKind.DECL_REF_EXPR,
+                c.CursorKind.MEMBER_REF_EXPR, c.CursorKind.ARRAY_SUBSCRIPT_EXPR,
+                c.CursorKind.UNARY_OPERATOR, c.CursorKind.PAREN_EXPR, c.CursorKind.UNEXPOSED_EXPR,
+            }
+            if cursor.kind not in supported:
+                return {"status": "unresolved", "message": "无法确定此位置的结构体类型。请将光标放在已启用代码中的类型名、变量名或成员名上；若代码受 CONFIG 控制，可通过 Analyze Current C File 选择对应编译上下文。"}
+            value = cursor.type
+            selected_aliases = []
+            while True:
+                canonical = value.get_canonical()
+                if value.kind == c.TypeKind.TYPEDEF and canonical.kind == c.TypeKind.RECORD:
+                    selected_aliases.append(value.get_declaration().spelling)
+                if canonical.kind == c.TypeKind.POINTER:
+                    value = (value if value.kind == c.TypeKind.POINTER else canonical).get_pointee()
+                elif canonical.kind in array_kinds:
+                    value = (value if value.kind in array_kinds else canonical).element_type
+                else:
+                    value = canonical
+                    break
+            if value.kind != c.TypeKind.RECORD:
+                return {"status": "not-record", "type": cursor.type.spelling,
+                        "message": f"此位置的类型为 {cursor.type.spelling or '未知'}，不对应结构体或联合体。"}
+            declaration = value.get_declaration()
+            definition = declaration.get_definition()
+            if not definition:
+                return {"status": "incomplete", "type": cursor.type.spelling,
+                        "message": f"{cursor.type.spelling} 仅有前置声明，当前编译上下文中缺少完整定义。"}
+            key = add_record(definition)
+            # Preserve a local typedef's name for anonymous records selected
+            # inside a function, without walking every other function body.
+            aliases.setdefault(key, []).extend(selected_aliases)
+            return {"status": "resolved", "structId": key, "spelling": cursor.spelling,
+                    "type": cursor.type.spelling, "source": location(cursor)}
+
+        selection = select_type(tu)
+        if selection["status"] == "unresolved":
+            # The declaration-only TU skips references inside bodies. Reuse the
+            # same flags and unsaved buffers, reading bodies only when needed.
+            try:
+                semantic_entry = session.translation_unit(translation_unit, arguments, unsaved,
+                    c.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD if (request.get('analysis') or {}).get('relationships') else 0)
+                semantic_tu = semantic_entry['tu']
+            except c.TranslationUnitLoadError as error:
+                raise ParseError("Clang 无法读取函数体以确定光标处的类型。") from error
+            diagnostics = checked_diagnostics(c, semantic_tu)
+            selection = select_type(semantic_tu)
+
+    analysis = None
+    if (request.get('analysis') or {}).get('relationships'):
+        if semantic_tu is None:
+            semantic_entry = session.translation_unit(translation_unit, arguments, unsaved, c.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD)
+            semantic_tu = semantic_entry['tu']
+            diagnostics = checked_diagnostics(c, semantic_tu)
+        from kernel_analysis import analyze_kernel
+        analysis = analyze_kernel(c, semantic_tu, [file_path, canonical_path(translation_unit)], add_record, record_id, location)
+    output.extend(describe_records())
+
+    output.sort(key=lambda item: ((item.get("source") or {}).get("file") != file_path,
+                                 (item.get("source") or {}).get("file", ""),
+                                 (item.get("source") or {}).get("line", 0),
+                                 (item.get("source") or {}).get("column", 0)))
+    candidates = [item for item in output if (item.get("source") or {}).get("file") == file_path and not item.get("incomplete")]
+    if not candidates and str(Path(translation_unit).resolve()) == file_path and file_path.lower().endswith('.c'):
+        candidates = [item for item in output if not item.get("incomplete")]
+    if not candidates and selection and selection["status"] == "resolved":
+        candidates = [item for item in output if item["id"] == selection["structId"] and not item.get("incomplete")]
+    if not candidates:
+        if selection and selection["status"] != "resolved":
+            raise ParseError(selection["message"], diagnostics)
+        if str(Path(translation_unit).resolve()) != file_path:
+            raise ParseError("所选翻译单元未包含此头文件，或当前 CONFIG 下没有该头文件的完整定义。请重新选择编译记录。", diagnostics)
+        raise ParseError("当前文件没有可用的 struct / union 定义。请分析含有完整定义的 C 文件或头文件。", diagnostics)
+
+    dependencies = []
+    paths = {str(Path(translation_unit).resolve())} | {str(Path(item.include.name).resolve()) for item in tu.get_includes()}
+    if semantic_tu is not None:
+        paths.update(canonical_path(item.include.name) for item in semantic_tu.get_includes())
+    for file in sorted(paths - unsaved.keys()):
+        stat = os.stat(file)
+        dependencies.append({"file": file, "mtimeNs": str(stat.st_mtime_ns), "size": str(stat.st_size)})
+    compilation = dict(request.get("compilation") or {"mode": "manual", "directory": os.getcwd(),
+                                                    "translationUnit": translation_unit, "removedArguments": []})
+    compilation["configHeaders"] = [{"file": path, "sha256": hashlib.sha256(
+        unsaved[path].encode() if path in unsaved else Path(path).read_bytes()).hexdigest()}
+        for path in sorted(paths) if path.endswith("/include/generated/autoconf.h")]
+    context = {"file": file_path, "translationUnit": translation_unit, "arguments": arguments, "unsaved": unsaved,
+               "compilation": compilation,
+               "dependencies": dependencies, "target": triple, "version": version, "cwd": os.getcwd(),
+               "selectedType": selection.get("structId") if selection else None, 'analysis': request.get('analysis')}
+    fingerprint = hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
+    dataset = {"id": f"clang:{fingerprint}", "title": Path(file_path).name,
+               "description": ("使用编译数据库中的翻译单元和配置解析；大小与偏移对应当前编译上下文。" if compilation["mode"] == "database"
+                               else "使用手动参数解析；未找到编译数据库，布局对应当前目标与显式参数。"),
+               "architecture": f"{triple} · {pointer_width}-bit", "rootId": candidates[0]["id"],
+               "structs": output, "initialRelations": [], "dataSource": "clang", "sourceFile": file_path,
+               "compileArgs": arguments, "parserVersion": version, "diagnostics": diagnostics, "compilation": compilation}
+    dataset['functions'] = functions
+    if analysis is not None:
+        dataset['analysis'] = analysis
+    if selection and selection["status"] == "resolved":
+        dataset["rootId"] = selection["structId"]
+    watched = dict(declaration_entry['dependencies'])
+    if semantic_tu is not None:
+        watched.update(semantic_entry['dependencies'])
+    cache_inputs = [{'file': path, 'mtimeNs': value[0], 'size': value[1]} if value is not None
+                    else {'file': path, 'exists': False} for path, value in watched.items()]
+    result = {"ok": True, "dataset": dataset, "dependencies": dependencies, 'cacheInputs': cache_inputs}
+    if selection is not None:
+        result["selection"] = selection
+    return result
+
+
+def main():
+    try:
+        request = json.load(sys.stdin)
+        if not isinstance(request.get("filePath"), str) or not os.path.isabs(request["filePath"]):
+            raise ParseError("需要绝对路径的 C 源文件。")
+        if not all(isinstance(arg, str) for arg in request.get("arguments", [])):
+            raise ParseError("编译参数必须为字符串数组。")
+        result = analyze(request)
+        status = 0
+    except ParseError as error:
+        result = {"ok": False, "error": str(error), "diagnostics": error.diagnostics}
+        status = 2
+    except Exception as error:
+        result = {"ok": False, "error": f"解析器错误：{error}", "diagnostics": []}
+        status = 2
+    print(json.dumps(result, ensure_ascii=False))
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

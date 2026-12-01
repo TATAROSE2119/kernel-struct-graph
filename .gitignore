@@ -1,0 +1,14 @@
+node_modules/
+dist/
+artifacts/
+playwright-report/
+test-results/
+*.vsix
+*.log
+.DS_Store
+.venv/
+.runtime-cache/
+__pycache__/
+.vscode-test/
+/linux-7.0.9.code-workspace
+*.pyc
