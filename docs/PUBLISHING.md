@@ -50,6 +50,13 @@ identity, does not upload packages, and saves `marketplace-status.json` without
 credentials. A main-branch commit starting with `Inspect Marketplace` also runs
 this inspection without rebuilding the native packages.
 
+The **repair** operation is specific to the first `0.11.0` preview. It checks the
+original successful native validation run against the public release tag,
+downloads those exact artifacts, rechecks all four platform proofs, and retries
+publishing with `--skip-duplicate`. It does not rebuild or replace the GitHub
+release assets. A commit starting with `Repair Marketplace` triggers the same
+recovery. Update the pinned run and tag before reusing it for another release.
+
 ## Local preparation
 
 ```bash

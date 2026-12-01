@@ -8,7 +8,7 @@ on:
       operation:
         description: Publish a preview or inspect Marketplace validation
         type: choice
-        options: [publish, status]
+        options: [publish, status, repair]
         default: publish
 
 permissions:
@@ -20,13 +20,13 @@ concurrency:
 
 jobs:
   validate:
-    if: github.event.inputs.operation != 'status' && !startsWith(github.event.head_commit.message, 'Inspect Marketplace')
+    if: (github.event.inputs.operation == '' || github.event.inputs.operation == 'publish') && !startsWith(github.event.head_commit.message, 'Inspect Marketplace') && !startsWith(github.event.head_commit.message, 'Repair Marketplace')
     uses: ./.github/workflows/platforms.yml
     with:
       release: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release ') }}
 
   publish:
-    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.operation != 'status') || startsWith(github.event.head_commit.message, 'Release ')
+    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'publish') || startsWith(github.event.head_commit.message, 'Release ')
     needs: validate
     runs-on: ubuntu-22.04
     environment: marketplace-preview
@@ -71,6 +71,54 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: marketplace-status
+          path: artifacts/marketplace-status.json
+
+  repair-marketplace:
+    if: github.event.inputs.operation == 'repair' || startsWith(github.event.head_commit.message, 'Repair Marketplace')
+    runs-on: ubuntu-22.04
+    environment: marketplace-preview
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify the original preview validation run
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: 46597370220 });
+            if (run.conclusion !== 'success' || run.head_sha !== '9f952b358e25e2a367e039fc2c272d42431fc3ee') {
+              throw new Error('The original 0.11.0 native validation evidence does not match.');
+            }
+            const { data: tag } = await github.rest.git.getRef({ ...context.repo, ref: 'tags/v0.11.0' });
+            if (tag.object.sha !== run.head_sha) throw new Error('The public release tag does not match the verified packages.');
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 46597370220
+          github-token: ${{ github.token }}
+          pattern: kernel-struct-graph-*
+          merge-multiple: true
+          path: artifacts
+      - name: Recheck the original preview packages and native evidence
+        run: |
+          test "$(node -p 'require("./package.json").version')" = '0.11.0'
+          npm run release:check
+          node scripts/check-release-artifacts.mjs
+      - name: Install the pinned Marketplace client
+        run: npm install --prefix "$RUNNER_TEMP/marketplace-tools" --no-save --no-package-lock @vscode/vsce@4.1.1
+      - name: Restore missing preview platforms
+        run: '"$RUNNER_TEMP/marketplace-tools/node_modules/.bin/vsce" publish --oidc --pre-release --skip-duplicate --packagePath artifacts/*.vsix'
+      - name: Read the resulting publisher-side platform records
+        run: node scripts/marketplace-status.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marketplace-repair-status
           path: artifacts/marketplace-status.json
 
   github-release:
