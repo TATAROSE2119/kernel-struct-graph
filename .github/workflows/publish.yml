@@ -49,8 +49,12 @@ jobs:
         run: |
           npm run release:check
           node scripts/check-release-artifacts.mjs
+      - name: Install the pinned Marketplace client
+        run: npm install --prefix "$RUNNER_TEMP/marketplace-tools" --no-save --no-package-lock @vscode/vsce@4.1.1
       - name: Publish verified preview packages with Trusted Publishing
-        run: npx --yes --package @vscode/vsce@4.1.1 -- vsce publish --oidc --pre-release --packagePath artifacts/*.vsix
+        run: '"$RUNNER_TEMP/marketplace-tools/node_modules/.bin/vsce" publish --oidc --pre-release --skip-duplicate --packagePath artifacts/*.vsix'
+      - name: Verify every platform was registered by Marketplace
+        run: node scripts/marketplace-status.cjs --require-platforms
 
   marketplace-status:
     if: github.event.inputs.operation == 'status' || startsWith(github.event.head_commit.message, 'Inspect Marketplace')
@@ -67,7 +71,7 @@ jobs:
       - name: Install the pinned Marketplace client
         run: npm install --prefix "$RUNNER_TEMP/marketplace-tools" --no-save --no-package-lock @vscode/vsce@4.1.1
       - name: Read publisher-side platform validation records
-        run: node scripts/marketplace-status.cjs
+        run: node scripts/marketplace-status.cjs --require-platforms
       - uses: actions/upload-artifact@v4
         with:
           name: marketplace-status
@@ -115,7 +119,7 @@ jobs:
       - name: Restore missing preview platforms
         run: '"$RUNNER_TEMP/marketplace-tools/node_modules/.bin/vsce" publish --oidc --pre-release --skip-duplicate --packagePath artifacts/*.vsix'
       - name: Read the resulting publisher-side platform records
-        run: node scripts/marketplace-status.cjs
+        run: node scripts/marketplace-status.cjs --require-platforms
       - uses: actions/upload-artifact@v4
         with:
           name: marketplace-repair-status

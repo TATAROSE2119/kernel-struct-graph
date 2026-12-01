@@ -32,6 +32,15 @@ async function main() {
     const output = JSON.stringify(report, null, 2);
     fs.writeFileSync('artifacts/marketplace-status.json', output + '\n');
     console.log(output);
+    if (process.argv.includes('--require-platforms')) {
+      const expected = Object.keys(JSON.parse(fs.readFileSync(path.join(__dirname, 'runtime-platforms.json'), 'utf8')).targets);
+      const registered = new Set(report.versions.filter(version => version.version === manifest.version).map(version => version.targetPlatform));
+      const missing = expected.filter(target => !registered.has(target));
+      if (missing.length) {
+        throw new Error(`Marketplace did not register ${manifest.version} for: ${missing.join(', ')}. Inspect validation records, then retry with --skip-duplicate.`);
+      }
+      console.log(`Marketplace registered ${manifest.version} for all ${expected.length} required platforms. Server-side validation status is reported above.`);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(credential ? message.split(credential).join('[REDACTED]') : message);

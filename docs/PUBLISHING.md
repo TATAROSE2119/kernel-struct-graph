@@ -38,6 +38,10 @@ Every platform must first pass unit/parser tests, packaging, the real packaged
 worker, a real VS Code Extension Host check, and Webview regression tests.
 The publishing job rechecks archive identity, pre-release markers, licenses and
 native worker evidence before uploading any platform package.
+It also checks publisher-side records after uploading and fails if any platform
+is missing. Upload retries use `--skip-duplicate`, so platforms already
+registered are kept. Registration and Marketplace validation are separate:
+`flags = 1` means that platform version has passed server-side validation.
 
 After Marketplace upload succeeds, the workflow creates `v0.11.0` as a GitHub
 prerelease, attaches the same VSIX files and includes SHA256 checksums.
