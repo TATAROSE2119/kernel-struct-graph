@@ -3,10 +3,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 async function main() {
-  if (!process.env.GITHUB_ACTIONS || !process.env.VSCE_TOOLS_DIR) {
+  if (!process.env.GITHUB_ACTIONS || !process.env.RUNNER_TEMP) {
     throw new Error('Run the status operation of publish.yml in GitHub Actions.');
   }
-  const clientRoot = path.join(process.env.VSCE_TOOLS_DIR, 'node_modules', '@vscode', 'vsce', 'out');
+  const clientRoot = path.join(process.env.RUNNER_TEMP, 'marketplace-tools', 'node_modules', '@vscode', 'vsce', 'out');
   const { getPAT } = require(path.join(clientRoot, 'publish.js'));
   const { getGalleryAPI } = require(path.join(clientRoot, 'util.js'));
   const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));

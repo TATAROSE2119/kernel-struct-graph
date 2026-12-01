@@ -59,15 +59,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    env:
-      VSCE_TOOLS_DIR: ${{ runner.temp }}/marketplace-tools
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Install the pinned Marketplace client
-        run: npm install --prefix "$VSCE_TOOLS_DIR" --no-save --no-package-lock @vscode/vsce@4.1.1
+        run: npm install --prefix "$RUNNER_TEMP/marketplace-tools" --no-save --no-package-lock @vscode/vsce@4.1.1
       - name: Read publisher-side platform validation records
         run: node scripts/marketplace-status.cjs
       - uses: actions/upload-artifact@v4
