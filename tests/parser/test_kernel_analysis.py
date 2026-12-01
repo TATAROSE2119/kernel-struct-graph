@@ -6,6 +6,7 @@ import unittest
 import shutil
 import subprocess
 import copy
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'parser'))
 from clang_parser import analyze
@@ -15,6 +16,18 @@ from layout_reference import verify_layouts, verify_binary
 
 
 class KernelAnalysisTests(unittest.TestCase):
+    def test_non_elf_reference_objects_are_unavailable_instead_of_false_layout_mismatches(self):
+        if not shutil.which('gcc') or not shutil.which('nm'): self.skipTest('需要 gcc 和 nm')
+        original = subprocess.run
+        def compiler_output(argv, *args, **kwargs):
+            if argv[0] == 'gcc' and '-c' in argv:
+                Path(argv[argv.index('-o') + 1]).write_bytes(b'\xcf\xfa\xed\xfe' + bytes(28))
+                return subprocess.CompletedProcess(argv, 0, '', '')
+            return original(argv, *args, **kwargs)
+        with patch('subprocess.run', side_effect=compiler_output):
+            result = verify_layouts({}, AnalysisSession())
+        self.assertTrue(all(item['status'] == 'unavailable' and 'ELF' in item['reason'] for item in result['checks']))
+
     def test_ownership_callbacks_accesses_and_parameter_forwarding_have_source_evidence(self):
         file = Path(__file__).resolve().parents[2] / 'examples/kernel_patterns.c'
         result = analyze({'filePath': str(file), 'content': file.read_text(), 'arguments': ['-x', 'c', '-std=gnu11'], 'analysis': {'relationships': True}})

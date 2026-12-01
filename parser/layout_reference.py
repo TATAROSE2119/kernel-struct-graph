@@ -45,6 +45,9 @@ def verify_layouts(params, session):
             obj = Path(directory) / 'probe.o'
             try:
                 subprocess.run([compiler, '-x', 'c', '-std=gnu11', target, '-c', str(file), '-o', str(obj)], capture_output=True, text=True, check=True, timeout=15)
+                if obj.read_bytes()[:4] != b'\x7fELF':
+                    checks.append({'target': target, 'status': 'unavailable', 'reason': '该参考校验需要 ELF 对象的真实符号大小；当前编译器输出不是 ELF（例如 macOS Mach-O），不会把 nm 的零大小当作布局差异。'})
+                    continue
                 output = subprocess.check_output([nm, '-S', '--defined-only', '--format=posix', str(obj)], text=True, timeout=5)
             except (OSError, subprocess.SubprocessError) as error:
                 checks.append({'target': target, 'status': 'unavailable', 'reason': str(error), 'stderr': getattr(error, 'stderr', '')}); continue
