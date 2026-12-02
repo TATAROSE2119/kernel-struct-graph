@@ -72,6 +72,12 @@ python3 scripts/clang-tools/gen_compile_commands.py -o compile_commands.json
 无法确定目标时，请在 `kernelStructGraph.clangArgs` 中设置合适的 `--target`。
 插件不会在分析 Linux 内核时默默套用宿主 Mac 的 ABI。
 
+编译数据库可能由比内置 libclang 18 更新的 Clang 生成。插件会检测实际加载的库，
+按需移除其不支持的 `-fexperimental-late-parse-attributes`（及否定形式）、
+`-Wno-default-const-init-unsafe` 和 `-Wno-unterminated-string-initialization`，
+并在编译上下文的已移除参数及诊断中记录。其他未知选项仍会报错。
+`kernelStructGraph.clangPath` 用于查找内置头文件；更改此设置不会更换实际解析用的 libclang。
+
 ## 分析与布局的边界
 
 编译错误会中止分析，警告会保留并显示。不完整类型的大小保持未知。

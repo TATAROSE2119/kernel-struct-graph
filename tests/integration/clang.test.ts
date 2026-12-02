@@ -73,6 +73,27 @@ describe('real Python/libclang subprocess bridge', () => {
     expect(result.dataset.structs[0]!.sizeBits).toBe(32);
   });
 
+  it('adapts newer kernel flags through the service for semantic selection and relations', async () => {
+    const source = 'struct root { char tag; void *ptr; }; void f(struct root *ptr) { (void)ptr->ptr; }';
+    const input = request(source);
+    const db = { path: join(directory, 'compile_commands.json'), fingerprint: 'test', entries: [] };
+    const flags = ['-fexperimental-late-parse-attributes', '-Wno-default-const-init-unsafe', '-Wno-unterminated-string-initialization'];
+    const normalized = await normalizeCompileEntry(db, { index: 0, file: input.filePath, directory,
+      arguments: ['clang', '--target=x86_64-linux-gnu', '-D__KERNEL__', ...flags, '-c', input.filePath, '-o', 'source.o'] });
+    const parser = new ClangParser(python, script);
+    try {
+      const result = await parser.parse({ ...input, arguments: normalized.arguments, compilation: normalized.context,
+        target: { offsetBytes: source.indexOf('(void)ptr') + '(void)'.length }, analysis: { relationships: true } });
+      expect(result.selection?.status).toBe('resolved');
+      expect(result.dataset.structs.find((record) => record.name === 'root')?.sizeBits).toBe(128);
+      expect(result.dataset.compileArgs).toContain('--target=x86_64-linux-gnu');
+      expect(result.dataset.compilation?.removedArguments).toEqual([...normalized.context.removedArguments, ...flags]);
+      expect(normalized.context.removedArguments).not.toContain(flags[0]);
+      expect(result.dataset.analysis?.accesses.some((access) => access.member === 'ptr')).toBe(true);
+      for (const flag of flags) expect(result.dataset.compileArgs).not.toContain(flag);
+    } finally { parser.dispose(); }
+  });
+
   it('handles cancellation and missing Python without an unhandled stdin error', async () => {
     const controller = new AbortController();
     controller.abort();

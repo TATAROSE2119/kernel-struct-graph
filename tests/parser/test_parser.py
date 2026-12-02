@@ -5,9 +5,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'parser'))
 from clang_parser import analyze, ParseError
+from analysis_session import AnalysisSession
 
 
 class ClangParserTests(unittest.TestCase):
@@ -138,6 +140,35 @@ class ClangParserTests(unittest.TestCase):
         self.assertIn('missing.h', str(error.exception))
         result = self.parse('#warning test warning\nstruct root { int x; };')
         self.assertEqual(result['dataset']['diagnostics'][0]['severity'], 'warning')
+
+    def test_newer_kernel_options_preserve_layout_and_record_effective_arguments(self):
+        source = 'struct root { char tag; void *pointer; int values[COUNT]; };'
+        layout_args = ['--target=x86_64-unknown-linux-gnu', '-DCOUNT=3', '-fpack-struct=1']
+        baseline = self.parse(source, layout_args)
+        optional = ['-fexperimental-late-parse-attributes', '-fno-experimental-late-parse-attributes',
+                    '-Wno-default-const-init-unsafe', '-Wno-unterminated-string-initialization']
+        adapted = self.parse(source, [*layout_args, *optional])['dataset']
+        self.assertEqual(adapted['structs'], baseline['dataset']['structs'])
+        self.assertEqual(adapted['compilation']['removedArguments'], optional)
+        self.assertTrue(all(arg in adapted['compileArgs'] for arg in layout_args))
+        self.assertFalse(any(arg in adapted['compileArgs'] for arg in optional))
+        self.assertFalse(any('unknown argument' in item['message'] or 'unknown warning option' in item['message']
+                             for item in adapted['diagnostics']))
+
+    def test_compatibility_keeps_options_supported_by_a_newer_library_and_caches_the_probe(self):
+        session = AnalysisSession()
+        session.index = Mock()
+        session.index.parse.return_value.diagnostics = []
+        arguments = ['-x', 'c', '-fexperimental-late-parse-attributes', '-Wno-default-const-init-unsafe']
+        self.assertEqual(session.compatible_arguments(arguments), (arguments, []))
+        self.assertEqual(session.compatible_arguments(arguments), (arguments, []))
+        session.index.parse.assert_called_once()
+
+    def test_compatibility_does_not_hide_other_unknown_options_or_source_errors(self):
+        with self.assertRaisesRegex(ParseError, 'unknown argument'):
+            self.parse('struct root { int value; };', ['-funknown-abi-option'])
+        with self.assertRaisesRegex(ParseError, 'missing_type'):
+            self.parse('struct root { missing_type value; };', ['-fexperimental-late-parse-attributes'])
 
     def test_translation_unit_without_definitions_is_rejected(self):
         with self.assertRaises(ParseError):

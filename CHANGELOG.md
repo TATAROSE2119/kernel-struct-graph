@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.2 — Newer kernel compiler option compatibility
+
+- Adapt newer kernel compiler options to the loaded libclang: omit unsupported
+  experimental late attribute parsing and two newer warning suppressions, while
+  retaining options supported by a custom library. Record omitted arguments in
+  the compilation context and keep source errors and other unknown options fatal.
+
 ## 0.11.1 — English interface and bilingual documentation
 
 - Use English throughout the graph interface, accessible labels, parser messages,

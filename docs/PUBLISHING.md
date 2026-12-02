@@ -1,10 +1,10 @@
-# Publishing the first preview
+# Publishing previews
 
 Release identity:
 
 - Publisher: `TATAROSE`
 - Repository: `TATAROSE2119/kernel-struct-graph`
-- Version: `0.11.0`
+- Version: `package.json` (currently `0.11.2`)
 - License: MIT
 - Channel: Marketplace pre-release and GitHub prerelease
 
@@ -43,8 +43,9 @@ is missing. Upload retries use `--skip-duplicate`, so platforms already
 registered are kept. Registration and Marketplace validation are separate:
 `flags = 1` means that platform version has passed server-side validation.
 
-After Marketplace upload succeeds, the workflow creates `v0.11.0` as a GitHub
-prerelease, attaches the same VSIX files and includes SHA256 checksums.
+After Marketplace upload succeeds, the workflow creates the matching `v<version>`
+GitHub prerelease, attaches the same VSIX files and includes SHA256 checksums.
+Add `docs/releases/<version>.md` before triggering a new release.
 
 ## Inspect Marketplace validation
 

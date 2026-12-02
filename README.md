@@ -96,6 +96,14 @@ determines the kernel target ABI. If it cannot be determined, set a suitable
 `--target` in `kernelStructGraph.clangArgs`. The extension does not silently use
 the host Mac ABI for a Linux kernel request.
 
+Compilation databases may come from a newer Clang than the bundled libclang 18.
+The parser checks the loaded library and, when unsupported, omits
+`-fexperimental-late-parse-attributes` (and its negative form),
+`-Wno-default-const-init-unsafe`, and `-Wno-unterminated-string-initialization`.
+Omitted options appear in the compilation context and diagnostics; other unknown
+options still produce errors. `kernelStructGraph.clangPath` locates builtin headers
+and does not change the libclang library used for parsing.
+
 ## Analysis and layout boundaries
 
 Compiler errors stop the analysis; warnings remain visible. Incomplete types

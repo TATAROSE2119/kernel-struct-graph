@@ -4,6 +4,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+
+
+# Newer Clang options that can be omitted for record-layout analysis. Never
+# discard arbitrary unknown options: they may affect the target ABI or layout.
+OPTIONAL_COMPILER_ARGUMENTS = {
+    '-fexperimental-late-parse-attributes', '-fno-experimental-late-parse-attributes',
+    '-Wno-default-const-init-unsafe', '-Wno-unterminated-string-initialization',
+}
 
 
 def stamp(path):
@@ -35,6 +44,7 @@ class AnalysisSession:
         self.parse_count = 0
         self.cache_hits = 0
         self.catalog_hits = 0
+        self.argument_support = {}
 
     def configure(self, c, library=None):
         if self.index is not None:
@@ -47,6 +57,24 @@ class AnalysisSession:
             c.Config.set_library_file(library)
         self.index = c.Index.create()
         self.library = library
+
+    def compatible_arguments(self, arguments):
+        pending = list(dict.fromkeys(arg for arg in arguments
+            if arg in OPTIONAL_COMPILER_ARGUMENTS and arg not in self.argument_support))
+        if pending:
+            # Probe the loaded library, not the driver used to find builtin
+            # headers. They can be different versions, especially on macOS.
+            file = os.path.join(os.getcwd(), '__ksg_argument_probe__.c')
+            probe = self.index.parse(file, args=['-x', 'c', '-fsyntax-only', *pending],
+                                     unsaved_files=[(file, '')])
+            unsupported = set()
+            for diagnostic in probe.diagnostics:
+                match = re.match(r"(?:unknown argument:|unknown warning option) '([^']+)'", diagnostic.spelling)
+                if match and not diagnostic.location.file:
+                    unsupported.add(match.group(1))
+            self.argument_support.update((arg, arg not in unsupported) for arg in pending)
+        removed = [arg for arg in arguments if self.argument_support.get(arg) is False]
+        return [arg for arg in arguments if self.argument_support.get(arg) is not False], removed
 
     def translation_unit(self, file, arguments, unsaved, options=0):
         key = hashlib.sha256(json.dumps([os.getcwd(), file, arguments, options,
