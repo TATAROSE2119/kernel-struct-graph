@@ -13,14 +13,14 @@ def machine_arch(machine):
 
 def check_packaged_runtime(library=None, folder=None):
     if sys.version_info < (3, 9):
-        raise RuntimeError('解析器需要 Python 3.9 或更新版本，请设置 kernelStructGraph.pythonPath。')
+        raise RuntimeError('The parser requires Python 3.9 or newer. Configure kernelStructGraph.pythonPath.')
     metadata_file = Path(folder or Path(__file__).parent) / 'runtime.json'
     if not metadata_file.is_file(): return None  # Source checkout uses its Python environment.
     metadata = json.loads(metadata_file.read_text())
     actual = f'{sys.platform}-{machine_arch(platform.machine())}'
     expected = metadata.get('target', f'{metadata["platform"]}-{metadata["architecture"]}')
     if not library and actual != expected:
-        raise RuntimeError(f'当前 Python 平台为 {actual}，安装包原生库为 {expected}。请安装匹配扩展宿主的 VSIX，并使用相同架构的 Python；Apple Silicon 请检查是否使用了 Rosetta Python。')
+        raise RuntimeError(f'Python is running on {actual}, but the packaged native library targets {expected}. Install the VSIX for the extension host and use Python with the same architecture. On Apple Silicon, check whether Python is running through Rosetta.')
     return metadata
 
 

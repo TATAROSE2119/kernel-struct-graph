@@ -41,7 +41,7 @@ def main():
         except ParseError as error:
             result = {'ok': False, 'error': str(error), 'diagnostics': error.diagnostics}
         except Exception as error:
-            result = {'ok': False, 'error': f'解析服务错误：{error}', 'diagnostics': []}
+            result = {'ok': False, 'error': f'Parser service error: {error}', 'diagnostics': []}
         print(json.dumps({'id': request_id, **result}, ensure_ascii=False), flush=True)
 
 

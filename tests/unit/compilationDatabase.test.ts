@@ -29,7 +29,7 @@ describe('compilation database', () => {
     await writeFile(join(root, 'build', 'compile_commands.json'), '[]');
     expect(await findCompilationDatabase(join(root, 'src', 'file.c'), root)).toBe(join(root, 'build', 'compile_commands.json'));
     expect(await findCompilationDatabase(join(root, 'src', 'file.c'), root, 'build')).toBe(join(root, 'build', 'compile_commands.json'));
-    await expect(findCompilationDatabase(join(root, 'src', 'file.c'), root, 'missing.json')).rejects.toThrow('找不到');
+    await expect(findCompilationDatabase(join(root, 'src', 'file.c'), root, 'missing.json')).rejects.toThrow('not found');
   });
 
   it('prefers arguments, resolves relative directories and keeps duplicate configurations', async () => {
@@ -84,7 +84,7 @@ describe('compilation database', () => {
     expect(result.arguments).toContain('-fpack-struct=1');
     expect(result.context.responseFiles).toHaveLength(2);
     await writeFile(join(root, 'more.rsp'), '@flags.rsp');
-    await expect(normalizeCompileEntry(database(), entry(['clang', '@flags.rsp']))).rejects.toThrow('循环');
+    await expect(normalizeCompileEntry(database(), entry(['clang', '@flags.rsp']))).rejects.toThrow('cycle');
   });
 
   it('infers the cross target from GCC names and respects explicit target overrides', async () => {
@@ -101,7 +101,7 @@ describe('compilation database', () => {
     expect(arm.arguments).toContain('--target=aarch64-unknown-linux-gnu');
     const override = await normalizeCompileEntry(database(), entry(['clang', '-D__KERNEL__', 'source.c']), ['--target=riscv64-unknown-linux-gnu']);
     expect(override.arguments).toContain('--target=riscv64-unknown-linux-gnu');
-    await expect(normalizeCompileEntry(database(), entry(['clang', '-D__KERNEL__', 'source.c']))).rejects.toThrow('目标架构');
+    await expect(normalizeCompileEntry(database(), entry(['clang', '-D__KERNEL__', 'source.c']))).rejects.toThrow('target architecture');
   });
 
   it('rejects plugins and unidentified inputs rather than discarding their semantics', async () => {

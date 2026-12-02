@@ -67,7 +67,7 @@ describe('real Python/libclang subprocess bridge', () => {
 
   it('reports Clang diagnostics and permits a corrected source to be parsed', async () => {
     const parser = new ClangParser(python, script);
-    await expect(parser.parse(request('struct root { missing_type value; };'))).rejects.toThrow('Clang 解析失败');
+    await expect(parser.parse(request('struct root { missing_type value; };'))).rejects.toThrow('Clang parsing failed');
     const result = await parser.parse(request('/* 中文说明 */ struct root { int value; };'));
     expect(result.dataset.dataSource).toBe('clang');
     expect(result.dataset.structs[0]!.sizeBits).toBe(32);
@@ -76,8 +76,8 @@ describe('real Python/libclang subprocess bridge', () => {
   it('handles cancellation and missing Python without an unhandled stdin error', async () => {
     const controller = new AbortController();
     controller.abort();
-    await expect(new ClangParser(python, script).parse(request('struct root { int value; };'), controller.signal)).rejects.toThrow('取消');
-    await expect(new ClangParser(join(directory, 'missing-python'), script).parse(request('struct root { int value; };'))).rejects.toThrow('找不到 Python');
+    await expect(new ClangParser(python, script).parse(request('struct root { int value; };'), controller.signal)).rejects.toThrow('cancelled');
+    await expect(new ClangParser(join(directory, 'missing-python'), script).parse(request('struct root { int value; };'))).rejects.toThrow('Python was not found');
   });
 
   it('uses a database working directory, generated CONFIG and selected target for a header', async () => {
@@ -120,6 +120,6 @@ describe('real Python/libclang subprocess bridge', () => {
     const tu = join(directory, 'source.c');
     await writeFile(tu, 'struct unrelated { int value; };');
     const input = { ...request('struct expected { int value; };'), filePath: file, translationUnit: tu };
-    await expect(new ClangParser(python, script).parse(input)).rejects.toThrow('未包含');
+    await expect(new ClangParser(python, script).parse(input)).rejects.toThrow('does not include');
   });
 });

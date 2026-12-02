@@ -22,10 +22,10 @@ export class CFileAnalyzer {
 
   async analyze(resource?: vscode.Uri, options: { reuseContext?: boolean; relationships?: boolean; selectRoot?: boolean } = {}): Promise<StructDataset | undefined> {
     if (!vscode.workspace.isTrusted) {
-      void vscode.window.showErrorMessage('请先信任工作区，再运行本地 Clang 解析器。');
+      void vscode.window.showErrorMessage('Trust the workspace before running the local Clang parser.');
       return;
     }
-    if (this.busy) { void vscode.window.showInformationMessage('Clang 正在解析，请等待当前任务完成。'); return; }
+    if (this.busy) { void vscode.window.showInformationMessage('Clang is parsing. Wait for the current task to finish.'); return; }
     const editor = vscode.window.activeTextEditor;
     // Capture the target before opening documents, pickers or progress UI.
     const sameEditor = editor && (!resource || resource.toString() === editor.document.uri.toString());
@@ -48,9 +48,9 @@ export class CFileAnalyzer {
     }
     let document: vscode.TextDocument | undefined;
     try { document = sameEditor ? editor.document : resource ? await vscode.workspace.openTextDocument(resource) : editor?.document; }
-    catch (error) { void vscode.window.showErrorMessage(`无法打开源文件：${String(error)}`); return; }
+    catch (error) { void vscode.window.showErrorMessage(`Cannot open source file: ${String(error)}`); return; }
     if (!document || document.uri.scheme !== 'file' || !/\.(c|h)$/i.test(document.uri.fsPath)) {
-      void vscode.window.showErrorMessage('请先打开一个本地 .c 或 .h 文件。');
+      void vscode.window.showErrorMessage('Open a local .c or .h file first.');
       return;
     }
 
@@ -84,15 +84,15 @@ export class CFileAnalyzer {
         const database = await this.databases.read(databasePath);
         let choices = await this.databases.matching(database, document.uri.fsPath);
         const header = /\.h$/i.test(filePath);
-        if (!choices.length && !header) throw new Error(`编译数据库没有此文件的记录：${filePath}。请重新生成数据库或配置正确的 compilationDatabasePath。`);
+        if (!choices.length && !header) throw new Error(`The compilation database has no entry for ${filePath}. Regenerate the database or configure the correct compilationDatabasePath.`);
         let headerEvidence = false;
         if (!choices.length) {
-          const found = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: '正在查找此头文件的 Kbuild 编译上下文' },
+          const found = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Finding Kbuild compilation contexts for this header' },
             () => this.headers.find(database, filePath));
           choices = found.entries;
           headerEvidence = found.evidence === 'kbuild';
         }
-        if (!choices.length) throw new Error('编译数据库没有可用于分析此头文件的 C 翻译单元。');
+        if (!choices.length) throw new Error('The compilation database has no C translation unit suitable for this header.');
         choices.sort((a, b) => Number(b.file === this.recentTranslationUnit) - Number(a.file === this.recentTranslationUnit));
         let selected: CompileEntry | undefined;
         const recent = this.recentContext;
@@ -102,15 +102,15 @@ export class CFileAnalyzer {
         if (!selected && choices.length === 1) selected = choices[0];
         if (!selected) {
           const items: { label: string; description: string; detail: string; entry?: CompileEntry; all?: boolean }[] = choices.map((entry) => ({
-            label: contextLabel(entry, database), description: `${entry.file === this.recentTranslationUnit ? '最近使用 · ' : ''}${entry.output ?? '记录'} · #${entry.index + 1}`,
-            detail: `${headerEvidence ? 'Kbuild 包含记录 · ' : ''}${entry.directory}`, entry,
+            label: contextLabel(entry, database), description: `${entry.file === this.recentTranslationUnit ? 'Recent · ' : ''}${entry.output ?? 'Entry'} · #${entry.index + 1}`,
+            detail: `${headerEvidence ? 'Kbuild include record · ' : ''}${entry.directory}`, entry,
           }));
-          if (headerEvidence) items.push({ label: '显示全部 C 编译记录', description: '用于尚未重新生成的依赖记录', detail: '', all: true });
-          const choice = await vscode.window.showQuickPick(items, { placeHolder: header ? (headerEvidence ? `Kbuild 中找到 ${choices.length} 条包含记录，选择当前阅读的 C 文件` : '选择实际包含此头文件的 C 翻译单元（使用其完整编译上下文）') : '此文件有多个构建配置，请选择编译记录', matchOnDescription: true, matchOnDetail: true });
+          if (headerEvidence) items.push({ label: 'Show all C compile commands', description: 'Use when dependency records have not been regenerated', detail: '', all: true });
+          const choice = await vscode.window.showQuickPick(items, { placeHolder: header ? (headerEvidence ? `Kbuild found ${choices.length} include records. Select the C file you are reading.` : 'Select a C translation unit that includes this header (use its full compilation context)') : 'This file has multiple build configurations. Select a compile command.', matchOnDescription: true, matchOnDetail: true });
           selected = choice?.entry;
           if (choice?.all) selected = (await vscode.window.showQuickPick(database.entries.filter((entry) => /\.c$/i.test(entry.file)).map((entry) => ({
-            label: contextLabel(entry, database), description: `${entry.output ?? '记录'} · #${entry.index + 1}`, detail: entry.directory, entry,
-          })), { placeHolder: '选择当前阅读的 C 文件；解析时仍会确认它包含目标头文件', matchOnDescription: true, matchOnDetail: true }))?.entry;
+            label: contextLabel(entry, database), description: `${entry.output ?? 'Entry'} · #${entry.index + 1}`, detail: entry.directory, entry,
+          })), { placeHolder: 'Select the C file you are reading; parsing will verify that it includes the target header', matchOnDescription: true, matchOnDetail: true }))?.entry;
         }
         if (!selected) return;
         const normalized = await normalizeCompileEntry(database, selected, extra);
@@ -133,7 +133,7 @@ export class CFileAnalyzer {
         request.unsavedFiles.push({ filePath: translationUnit, content: source.getText() });
       }
       const parsed = await vscode.window.withProgress({
-        location: vscode.ProgressLocation.Notification, title: 'Clang 正在分析 C 结构体', cancellable: true,
+        location: vscode.ProgressLocation.Notification, title: 'Analyzing C structures with Clang', cancellable: true,
       }, async (_, cancellation) => {
         const controller = new AbortController();
         const listener = cancellation.onCancellationRequested(() => controller.abort());
@@ -160,10 +160,10 @@ export class CFileAnalyzer {
         selected = candidates.filter((struct) => struct.source && struct.source.line <= line && (struct.source.endLine ?? struct.source.line) >= line)
           .sort((a, b) => ((a.source!.endLine ?? a.source!.line) - a.source!.line) - ((b.source!.endLine ?? b.source!.line) - b.source!.line))[0];
       }
-      if (!selected && options.reuseContext && selectedName) throw new Error(`当前编译上下文中没有结构体 ${selectedName} 的完整定义。请将光标放在结构体类型名上，或通过 Analyze Current C File 重新选择编译上下文。`);
+      if (!selected && options.reuseContext && selectedName) throw new Error(`No complete definition of ${selectedName} exists in the current compilation context. Place the cursor on the struct type name, or use Analyze Current C File to select another context.`);
       selected ??= candidates.length === 1 ? candidates[0] : (await vscode.window.showQuickPick(candidates.map((struct) => ({
         label: `${struct.recordKind ?? 'struct'} ${struct.name}`, description: `${struct.source?.file ?? ''}:${struct.source?.line ?? ''}`, struct,
-      })), { placeHolder: '选择关系图的起始结构体', matchOnDescription: true }))?.struct;
+      })), { placeHolder: 'Select the root structure for the graph', matchOnDescription: true }))?.struct;
       if (!selected) return;
       this.output.appendLine(`${parsed.dataset.parserVersion}: ${document.uri.fsPath}\nTarget: ${parsed.dataset.architecture}\nArguments: ${JSON.stringify(parsed.dataset.compileArgs)}`);
       this.output.appendLine(`Compilation context: ${JSON.stringify(parsed.dataset.compilation)}`);
@@ -176,8 +176,8 @@ export class CFileAnalyzer {
       if (error instanceof ClangParseError) for (const diagnostic of error.diagnostics) {
         this.output.appendLine(`${diagnostic.source?.file ?? ''}:${diagnostic.source?.line ?? ''}: ${diagnostic.severity}: ${diagnostic.message}`);
       }
-      if (message !== '解析已取消。') {
-        const action = await vscode.window.showErrorMessage(message, '查看输出');
+      if (message !== 'Parsing cancelled.') {
+        const action = await vscode.window.showErrorMessage(message, 'Show Output');
         if (action) this.output.show(true);
       }
       return;

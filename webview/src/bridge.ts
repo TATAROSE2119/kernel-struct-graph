@@ -51,7 +51,7 @@ export async function loadDocument(): Promise<ReadingDocument | undefined> {
   const result = await new Promise<LoadResponse>((resolve, reject) => {
     const timer = window.setTimeout(() => {
       pending.delete(requestId);
-      reject(new Error('加载超时，请重试。'));
+      reject(new Error('Loading timed out. Try again.'));
     }, 10_000);
     pending.set(requestId, {
       resolve: (message) => { window.clearTimeout(timer); resolve(message); },

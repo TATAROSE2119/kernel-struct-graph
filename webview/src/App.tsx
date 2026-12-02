@@ -60,14 +60,14 @@ export function App() {
     const unsubscribe = onDocumentChanged((next) => { if (!cancelled) acceptDocument(next); });
     setError('');
     void loadDocument().then((data) => { if (!cancelled) { if (data) acceptDocument(data); else setEmpty(true); } })
-      .catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : '加载失败'); });
+      .catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : 'Failed to load'); });
     return () => { cancelled = true; unsubscribe(); };
   }, [attempt, acceptDocument]);
 
   if (!document) return <main className="loading-screen"><span className="brand-mark">{'{ }'}</span><h1>Kernel Struct Graph</h1>
-    {error ? <><p role="alert">{error}</p><button onClick={() => setAttempt((value) => value + 1)}>重新加载</button></>
-      : empty ? <div className="welcome-instructions"><p>在 C 源码中将光标放在结构体类型名、变量名或成员名上，也可选中成员表达式。</p><p>右键选择 <strong>View Struct Map</strong>，即可在这里查看字段、关系和内存布局。</p></div>
-      : <p role="status">正在加载结构体关系…</p>}
+    {error ? <><p role="alert">{error}</p><button onClick={() => setAttempt((value) => value + 1)}>Reload</button></>
+      : empty ? <div className="welcome-instructions"><p>In C source, place the cursor on a structure type, variable, or member, or select a member expression.</p><p>Right-click and choose <strong>View Struct Map</strong> to explore fields, relationships, and memory layouts here.</p></div>
+      : <p role="status">Loading structure relationships…</p>}
   </main>;
 
   return <ReactFlowProvider key={document.history.currentId}><StructGraph document={document}
@@ -96,13 +96,13 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
     setCopyFeedback(undefined);
     try {
       await copyGraphImage(dataset, stateRef.current);
-      setCopyFeedback({ message: '图片已复制，可直接粘贴到聊天或文档中。', error: false });
+      setCopyFeedback({ message: 'Image copied. Paste it into a conversation or document.', error: false });
     } catch (error) { setCopyFeedback({ message: clipboardError(error), error: true }); }
     finally { setCopying(false); }
   };
 
   useEffect(() => onExport((request) => {
-    if (request.entryId !== history.currentId) { failExport(request.exportId, '当前图形已切换，请重新导出。'); return; }
+    if (request.entryId !== history.currentId) { failExport(request.exportId, 'The current graph has changed. Export it again.'); return; }
     void (async () => {
       try {
         const image = graphSvg(dataset, stateRef.current);
@@ -175,7 +175,7 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
       id: relation.id, source: relation.source, target: relation.target,
       sourceHandle: contents.get(relation.source)?.visibleFieldIds.has(relation.field.id) ? relation.field.id : 'summary',
       targetHandle: 'in', type: 'smoothstep',
-      label: `${relation.field.name} · ${embedded ? '嵌入' : '指针'}`,
+      label: `${relation.field.name} · ${embedded ? 'Embedded' : 'Pointer'}`,
       style: { stroke: color, strokeWidth: highlighted ? 2.5 : 1.6, strokeDasharray: embedded ? undefined : '6 5', opacity: selectedNode && !highlighted ? 0.3 : 1 },
       markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
       labelStyle: { fill: color, fontSize: 11, fontFamily: 'var(--mono)' },
@@ -215,62 +215,62 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
 
   const activeRelation = visible.relations.find((relation) => relation.id === selectedEdge);
   const currentEntry = history.entries[history.index]!;
-  const filename = (file?: string) => file?.replaceAll('\\', '/').split('/').at(-1) ?? '演示数据';
-  const entryLabel = (entry: ReadingHistoryEntry) => `${entry.recordKind} ${entry.name} · ${filename(entry.sourceFile)}${entry.sourceLine ? `:${entry.sourceLine}` : ''} · ${entry.architecture} · ${entry.mode === 'mock' ? '模拟数据' : entry.mode === 'manual' ? '手动参数' : filename(entry.output ?? entry.translationUnit)}${entry.configFingerprint ? ` · CONFIG ${entry.configFingerprint}` : ''}`;
-  const entryTitle = (entry: ReadingHistoryEntry) => `${entryLabel(entry)}\n来源：${entry.sourceFile ?? '演示数据'}\n翻译单元：${entry.translationUnit ?? '无'}${entry.output ? `\n构建产物：${entry.output}` : ''}`;
+  const filename = (file?: string) => file?.replaceAll('\\', '/').split('/').at(-1) ?? 'Demo data';
+  const entryLabel = (entry: ReadingHistoryEntry) => `${entry.recordKind} ${entry.name} · ${filename(entry.sourceFile)}${entry.sourceLine ? `:${entry.sourceLine}` : ''} · ${entry.architecture} · ${entry.mode === 'mock' ? 'Demo data' : entry.mode === 'manual' ? 'Manual arguments' : filename(entry.output ?? entry.translationUnit)}${entry.configFingerprint ? ` · CONFIG ${entry.configFingerprint}` : ''}`;
+  const entryTitle = (entry: ReadingHistoryEntry) => `${entryLabel(entry)}\nSource: ${entry.sourceFile ?? 'Demo data'}\nTranslation unit: ${entry.translationUnit ?? 'None'}${entry.output ? `\nBuild output: ${entry.output}` : ''}`;
 
   return (
     <main className="app-shell">
       <header className="app-header">
-        <div className="brand"><span className="brand-mark" aria-hidden="true">{'{ }'}</span><div><p>KERNEL STRUCT GRAPH</p><h1>结构体关系浏览器</h1></div><span className="version-badge">v0.11 PREVIEW</span></div>
-        <span className={`demo-badge ${dataset.dataSource === 'clang' ? 'clang-badge' : ''}`} title={dataset.parserVersion}><i />{dataset.dataSource === 'clang' ? 'Clang 真实解析' : '模拟数据'}</span>
+        <div className="brand"><span className="brand-mark" aria-hidden="true">{'{ }'}</span><div><p>KERNEL STRUCT GRAPH</p><h1>Structure Relationship Browser</h1></div><span className="version-badge">v0.11 PREVIEW</span></div>
+        <span className={`demo-badge ${dataset.dataSource === 'clang' ? 'clang-badge' : ''}`} title={dataset.parserVersion}><i />{dataset.dataSource === 'clang' ? 'Parsed with Clang' : 'Demo data'}</span>
       </header>
-      <nav className="reading-navigation" aria-label="阅读导航">
-        <button aria-label="后退" disabled={history.index <= 0} onClick={() => { persistNow(); navigateHistory('back'); }}>← 后退</button>
-        <button aria-label="前进" disabled={history.index >= history.entries.length - 1} onClick={() => { persistNow(); navigateHistory('forward'); }}>前进 →</button>
-        <select aria-label="阅读历史" value={history.currentId} title={entryTitle(currentEntry)} onChange={(event) => { persistNow(); goToHistory(event.target.value); }}>
+      <nav className="reading-navigation" aria-label="Reading navigation">
+        <button aria-label="Back" disabled={history.index <= 0} onClick={() => { persistNow(); navigateHistory('back'); }}>← Back</button>
+        <button aria-label="Forward" disabled={history.index >= history.entries.length - 1} onClick={() => { persistNow(); navigateHistory('forward'); }}>Forward →</button>
+        <select aria-label="Reading history" value={history.currentId} title={entryTitle(currentEntry)} onChange={(event) => { persistNow(); goToHistory(event.target.value); }}>
           {history.entries.map((entry, index) => <option key={entry.id} value={entry.id} title={entryTitle(entry)}>{index + 1}. {entryLabel(entry)}</option>)}
         </select>
-        <span className="history-count" title="保存当前窗口最近 20 次阅读的解析快照与图形状态">{history.index + 1}/{history.entries.length}</span>
+        <span className="history-count" title="Save parsed snapshots and graph state for the 20 most recent entries in this window">{history.index + 1}/{history.entries.length}</span>
       </nav>
       <div className="toolbar">
         <div className="dataset-title"><span className="dataset-icon" aria-hidden="true">◇</span><strong>{dataset.title}</strong><span className="toolbar-divider" /><code>{dataset.architecture}</code></div>
         <div className="toolbar-actions">
-          {dataset.dataSource === 'clang' && <select aria-label="起始结构体" value={state.rootId} onChange={(event) => {
+          {dataset.dataSource === 'clang' && <select aria-label="Root structure" value={state.rootId} onChange={(event) => {
             persistNow(); openRoot(event.target.value);
           }}>{rootOptions}</select>}
-          <select aria-label="定位已展开的结构体" value="" onChange={(event) => {
+          <select aria-label="Focus an expanded structure" value="" onChange={(event) => {
             const id = event.target.value;
             if (id) { setSelectedNode(id); void flow.fitView({ nodes: [{ id }], padding: 0.4, duration: 250, maxZoom: 1 }); }
-          }}><option value="">定位类型…</option>{visible.structs.map((struct) => <option key={struct.id} value={struct.id}>{struct.name}</option>)}</select>
-          <button onClick={arrange} title="按实际节点尺寸重新排列">自动布局</button>
-          <button onClick={() => void flow.fitView({ padding: 0.16, duration: 250, maxZoom: 1 })}>适应画布</button>
-          <button onClick={() => requestExport(history.currentId)}>导出图片</button>
-          <button onClick={() => void copyImage()} disabled={copying} title="复制当前展开图为 PNG，可直接粘贴到聊天或文档中">{copying ? '正在复制…' : '复制图片'}</button>
+          }}><option value="">Focus type…</option>{visible.structs.map((struct) => <option key={struct.id} value={struct.id}>{struct.name}</option>)}</select>
+          <button onClick={arrange} title="Arrange nodes using their actual dimensions">Auto Layout</button>
+          <button onClick={() => void flow.fitView({ padding: 0.16, duration: 250, maxZoom: 1 })}>Fit View</button>
+          <button onClick={() => requestExport(history.currentId)}>Export Image</button>
+          <button onClick={() => void copyImage()} disabled={copying} title="Copy the expanded graph as a PNG to paste into a conversation or document">{copying ? 'Copying…' : 'Copy Image'}</button>
           <button className="reset-button" onClick={() => {
             setState(initialize(dataset, createGraphState(dataset)));
             setSelectedNode(null); setSelectedEdge(null);
             window.setTimeout(() => void flow.fitView({ padding: 0.16, duration: 250, maxZoom: 1 }), 100);
-          }}>重置</button>
+          }}>Reset</button>
         </div>
       </div>
       {copyFeedback && <div className={`copy-feedback${copyFeedback.error ? ' is-error' : ''}`} role={copyFeedback.error ? 'alert' : 'status'}>{copyFeedback.message}</div>}
       <div className="demo-notice" title={dataset.sourceFile}><span aria-hidden="true">ⓘ</span>{dataset.description}</div>
-      {dataset.compilation && <details className="compilation-context"><summary>编译上下文 · {dataset.compilation.mode === 'database' ? 'compile_commands.json' : '手动参数'}{dataset.compilation.configHeaders?.length ? ' · CONFIG' : ''}</summary>
-        <dl><dt>翻译单元</dt><dd><code>{dataset.compilation.translationUnit}</code></dd>
-          <dt>工作目录</dt><dd><code>{dataset.compilation.directory}</code></dd>
-          {dataset.compilation.database && <><dt>数据库</dt><dd><code>{dataset.compilation.database}</code></dd></>}
-          {dataset.compilation.compiler && <><dt>记录编译器</dt><dd><code>{dataset.compilation.compiler}</code></dd></>}
-          {dataset.compilation.output && <><dt>构建产物</dt><dd><code>{dataset.compilation.output}</code></dd></>}
+      {dataset.compilation && <details className="compilation-context"><summary>Compilation context · {dataset.compilation.mode === 'database' ? 'compile_commands.json' : 'Manual arguments'}{dataset.compilation.configHeaders?.length ? ' · CONFIG' : ''}</summary>
+        <dl><dt>Translation unit</dt><dd><code>{dataset.compilation.translationUnit}</code></dd>
+          <dt>Working directory</dt><dd><code>{dataset.compilation.directory}</code></dd>
+          {dataset.compilation.database && <><dt>Database</dt><dd><code>{dataset.compilation.database}</code></dd></>}
+          {dataset.compilation.compiler && <><dt>Recorded compiler</dt><dd><code>{dataset.compilation.compiler}</code></dd></>}
+          {dataset.compilation.output && <><dt>Build output</dt><dd><code>{dataset.compilation.output}</code></dd></>}
           {dataset.compilation.configHeaders?.map((header) => <div className="config-header" key={header.file}><dt>CONFIG</dt><dd><code>{header.file}</code> · SHA256 <code>{header.sha256.slice(0, 16)}</code></dd></div>)}
         </dl>
-        <p>生效的解析参数</p><pre>{JSON.stringify(dataset.compileArgs, null, 2)}</pre>
-        {!!dataset.compilation.removedArguments.length && <><p>已移除生成输出、警告升级及兼容处理的参数</p><pre>{JSON.stringify(dataset.compilation.removedArguments)}</pre></>}
+        <p>Effective parser arguments</p><pre>{JSON.stringify(dataset.compileArgs, null, 2)}</pre>
+        {!!dataset.compilation.removedArguments.length && <><p>Removed output, warning-as-error, and compatibility arguments</p><pre>{JSON.stringify(dataset.compilation.removedArguments)}</pre></>}
       </details>}
-      {!!dataset.diagnostics?.length && <details className="parse-diagnostics"><summary>{dataset.diagnostics.length} 条 Clang 诊断</summary>
+      {!!dataset.diagnostics?.length && <details className="parse-diagnostics"><summary>{dataset.diagnostics.length} Clang diagnostics</summary>
         <ul>{dataset.diagnostics.map((diagnostic, index) => <li key={index}><code>{diagnostic.severity}</code> {diagnostic.message}{diagnostic.source && <span> · {diagnostic.source.file}:{diagnostic.source.line}</span>}</li>)}</ul>
       </details>}
-      <section className="graph-canvas" aria-label="结构体关系画布">
+      <section className="graph-canvas" aria-label="Structure relationship canvas">
         <ReactFlow<StructFlowNode> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
           onNodeClick={(_, node) => { setSelectedNode(node.id); setSelectedEdge(null); }}
           onNodeDoubleClick={(event, node) => {
@@ -287,14 +287,14 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
           <Controls showInteractive={false} />
           <MiniMap pannable zoomable nodeColor={(node) => node.id === state.rootId ? '#54c5b4' : '#7772a3'} maskColor="var(--minimap-mask)" />
         </ReactFlow>
-        {activeRelation && <aside className="relation-detail"><span className="detail-eyebrow">成员声明关系</span><button aria-label="关闭关系详情" onClick={() => setSelectedEdge(null)}>×</button>
+        {activeRelation && <aside className="relation-detail"><span className="detail-eyebrow">Member declaration relationship</span><button aria-label="Close relationship details" onClick={() => setSelectedEdge(null)}>×</button>
           <code>{activeRelation.field.name}</code><p>{activeRelation.field.type}</p>
-          <span>{(activeRelation.field.relationKind === 'embedded' || (!activeRelation.field.relationKind && ['embedded', 'union', 'array'].includes(activeRelation.field.kind))) ? '按值嵌入，成员存储包含目标类型。' : '指针类型声明，不表示运行时实际指向的对象。'}</span>
+          <span>{(activeRelation.field.relationKind === 'embedded' || (!activeRelation.field.relationKind && ['embedded', 'union', 'array'].includes(activeRelation.field.kind))) ? 'Embedded by value: the member stores an instance of the target type.' : 'Pointer type declaration: this does not identify the runtime object being referenced.'}</span>
         </aside>}
       </section>
-      <footer className="status-bar"><div className="legend"><span><i className="legend-line embedded" />按值嵌入</span><span><i className="legend-line pointer" />指针引用</span><span><i className="legend-dot function" />函数指针</span></div>
-        <span className="interaction-hint">拖动标题移动节点 · 滚动平移 · Ctrl / ⌘ + 滚轮缩放</span>
-        <span className="graph-count" role="status">{visible.structs.length} 个类型 <b>·</b> {visible.relations.length} 条关系</span>
+      <footer className="status-bar"><div className="legend"><span><i className="legend-line embedded" />Embedded by value</span><span><i className="legend-line pointer" />Pointer reference</span><span><i className="legend-dot function" />Function pointer</span></div>
+        <span className="interaction-hint">Drag a header to move · Scroll to pan · Ctrl / ⌘ + scroll to zoom</span>
+        <span className="graph-count" role="status">Types: {visible.structs.length} <b>·</b> Relations: {visible.relations.length}</span>
       </footer>
     </main>
   );

@@ -33,7 +33,7 @@ export function splitCommand(command: string, responseFile = false): string[] {
     }
     if (char === '\\') {
       const next = command[++i];
-      if (next === undefined) throw new CompilationDatabaseError('编译命令末尾有不完整的转义。');
+      if (next === undefined) throw new CompilationDatabaseError('The compile command ends with an incomplete escape.');
       if (quote === '"' && !['"', '\\', '$', '`', '\n'].includes(next)) token += '\\';
       if (next !== '\n') token += next;
       active = true;
@@ -42,13 +42,13 @@ export function splitCommand(command: string, responseFile = false): string[] {
     if (char === '"') { quote = quote === '"' ? '' : '"'; active = true; continue; }
     if (!quote && char === "'") { quote = "'"; active = true; continue; }
     if (!responseFile && (char === '$' || char === '`' || (!quote && /[;&|<>]/.test(char)))) {
-      throw new CompilationDatabaseError('编译记录含有 shell 展开、重定向或复合命令；请生成 arguments 数组格式的编译数据库。');
+      throw new CompilationDatabaseError('The compile command contains shell expansion, redirection, or compound commands. Generate a compilation database using arguments arrays.');
     }
     if (!quote && /\s/.test(char)) {
       if (active) { tokens.push(token); token = ''; active = false; }
     } else { token += char; active = true; }
   }
-  if (quote) throw new CompilationDatabaseError('编译命令的引号不完整。');
+  if (quote) throw new CompilationDatabaseError('The compile command contains an unclosed quote.');
   if (active) tokens.push(token);
   return tokens;
 }
@@ -57,9 +57,9 @@ export async function findCompilationDatabase(file: string, workspace: string, c
   if (configured) {
     const candidate = isAbsolute(configured) ? configured : resolve(workspace, configured);
     const info = await stat(candidate).catch(() => undefined);
-    if (!info) throw new CompilationDatabaseError(`找不到配置的编译数据库：${candidate}`);
+    if (!info) throw new CompilationDatabaseError(`The configured compilation database was not found: ${candidate}`);
     const result = info.isDirectory() ? join(candidate, 'compile_commands.json') : candidate;
-    if (!(await stat(result).catch(() => undefined))?.isFile()) throw new CompilationDatabaseError(`找不到编译数据库：${result}`);
+    if (!(await stat(result).catch(() => undefined))?.isFile()) throw new CompilationDatabaseError(`The compilation database was not found: ${result}`);
     return result;
   }
   let directory = dirname(file);
@@ -82,12 +82,12 @@ export class CompilationDatabaseReader {
     const content = await readFile(path, 'utf8');
     let data: unknown;
     try { data = JSON.parse(content.replace(/^\uFEFF/, '')); }
-    catch { throw new CompilationDatabaseError(`编译数据库不是有效 JSON：${path}`); }
-    if (!Array.isArray(data)) throw new CompilationDatabaseError('compile_commands.json 顶层必须是数组。');
+    catch { throw new CompilationDatabaseError(`The compilation database is not valid JSON: ${path}`); }
+    if (!Array.isArray(data)) throw new CompilationDatabaseError('The top level of compile_commands.json must be an array.');
     const entries: CompileEntry[] = [];
     for (const [index, value] of data.entries()) {
       if (typeof value !== 'object' || value === null || typeof value.file !== 'string' || typeof value.directory !== 'string') {
-        throw new CompilationDatabaseError(`编译数据库第 ${index + 1} 条记录缺少 file / directory。`);
+        throw new CompilationDatabaseError(`Compilation database entry ${index + 1} is missing file or directory.`);
       }
       // Do not interpret assembly or C++ entries while analyzing a C project.
       if (!/\.(c|h)$/i.test(value.file)) continue;
@@ -95,13 +95,13 @@ export class CompilationDatabaseReader {
       let args: string[];
       if (value.arguments !== undefined) {
         if (!Array.isArray(value.arguments) || !value.arguments.length || !value.arguments.every((arg: unknown) => typeof arg === 'string')) {
-          throw new CompilationDatabaseError(`编译数据库第 ${index + 1} 条记录的 arguments 必须为非空字符串数组。`);
+          throw new CompilationDatabaseError(`The arguments in compilation database entry ${index + 1} must be a nonempty array of strings.`);
         }
         args = value.arguments;
       } else if (typeof value.command === 'string') {
         // Defer tokenization so a malformed, unrelated command cannot mask an exact match.
         args = [];
-      } else throw new CompilationDatabaseError(`编译数据库第 ${index + 1} 条记录缺少 arguments / command。`);
+      } else throw new CompilationDatabaseError(`Compilation database entry ${index + 1} is missing arguments or command.`);
       const entry: CompileEntry = { index, file: resolve(directory, value.file), directory,
         output: typeof value.output === 'string' ? value.output : undefined, arguments: args };
       if (!args.length) Object.defineProperty(entry, 'arguments', { get: () => splitCommand(value.command), enumerable: true });
@@ -137,10 +137,10 @@ async function expandResponseFiles(args: string[], directory: string, dependenci
   for (const arg of args) {
     if (!arg.startsWith('@')) { result.push(arg); continue; }
     const file = resolve(directory, arg.slice(1));
-    if (stack.includes(file) || stack.length >= 8) throw new CompilationDatabaseError(`响应文件存在循环或嵌套过深：${file}`);
+    if (stack.includes(file) || stack.length >= 8) throw new CompilationDatabaseError(`Response files contain a cycle or are nested too deeply: ${file}`);
     let content: string;
     try { content = await readFile(file, 'utf8'); }
-    catch { throw new CompilationDatabaseError(`无法读取编译响应文件：${file}`); }
+    catch { throw new CompilationDatabaseError(`Cannot read compiler response file: ${file}`); }
     dependencies.add(file);
     result.push(...await expandResponseFiles(splitCommand(content, true), directory, dependencies, [...stack, file]));
   }
@@ -153,11 +153,11 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
   while (tokens.length && ['ccache', 'sccache', 'distcc'].includes(basename(tokens[0]!))) tokens.shift();
   const compiler = tokens.shift();
   if (!compiler || compiler.startsWith('-') || compiler === 'env' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(compiler)) {
-    throw new CompilationDatabaseError('无法识别编译器或包装命令；请使用直接的 C 编译命令，不要包含 env / shell 脚本。');
+    throw new CompilationDatabaseError('Cannot identify the compiler or wrapper. Use a direct C compile command without env or shell scripts.');
   }
   const compilerName = basename(compiler);
   if (!/(?:^|-)(?:clang|gcc|cc)(?:-\d+(?:\.\d+)*)?$/.test(compilerName)) {
-    throw new CompilationDatabaseError(`暂不支持该编译器记录：${compilerName}。支持 Clang/GCC 的 C 编译记录。`);
+    throw new CompilationDatabaseError(`Unsupported compiler command: ${compilerName}. Clang and GCC C compile commands are supported.`);
   }
   const args: string[] = [];
   const removed: string[] = [];
@@ -165,10 +165,10 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
   for (let index = 0; index < original.length; index++) {
     const arg = original[index]!;
     if (/^-f(?:pass-)?plugin(?:[=-]|$)/.test(arg) || ['-load', '-plugin', '-add-plugin'].includes(arg)) {
-      throw new CompilationDatabaseError('编译记录包含编译器插件，可能改变结构体布局（如 GCC RANDSTRUCT）。不能直接用 libclang 重现，请使用匹配的 Clang 构建记录。');
+      throw new CompilationDatabaseError('The compile command uses compiler plugins that may change structure layouts, such as GCC RANDSTRUCT. libclang cannot directly reproduce them. Use a matching Clang build command.');
     }
     if (outputFlags.has(arg) || ['-Xassembler', '-Xlinker', '-mllvm'].includes(arg)) {
-      if (original[index + 1] === undefined) throw new CompilationDatabaseError(`编译参数 ${arg} 缺少值。`);
+      if (original[index + 1] === undefined) throw new CompilationDatabaseError(`Compiler argument ${arg} is missing a value.`);
       removed.push(arg, original[++index]!); continue;
     }
     if (actionFlags.has(arg) || gccCodegenFlags.has(arg) || /^-(?:MF|MT|MQ|MJ).+/.test(arg)
@@ -180,11 +180,11 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
     }
     if (valuedFlags.has(arg)) {
       const value = original[++index];
-      if (value === undefined) throw new CompilationDatabaseError(`编译参数 ${arg} 缺少值。`);
+      if (value === undefined) throw new CompilationDatabaseError(`Compiler argument ${arg} is missing a value.`);
       if (arg === '-Xclang' && (['-load', '-plugin', '-add-plugin'].includes(value) || /^-f(?:pass-)?plugin/.test(value))) {
-        throw new CompilationDatabaseError('不支持编译器插件加载参数；请使用不依赖插件的 Clang 构建上下文。');
+        throw new CompilationDatabaseError('Compiler plugin loading arguments are not supported. Use a Clang build context without plugins.');
       }
-      if (arg === '-x' && !['c', 'c-header', 'cpp-output'].includes(value)) throw new CompilationDatabaseError(`当前只支持 C 编译上下文，记录中的语言为 ${value}。`);
+      if (arg === '-x' && !['c', 'c-header', 'cpp-output'].includes(value)) throw new CompilationDatabaseError(`Only C compilation contexts are supported. This command uses language ${value}.`);
       args.push(arg, value); continue;
     }
     if (arg === '--') continue;
@@ -198,7 +198,7 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
       const input = resolve(entry.directory, arg);
       const sameFile = input === entry.file || (await realpath(input).catch(() => input)) === (await realpath(entry.file).catch(() => entry.file));
       if (sameFile) { removed.push(arg); continue; }
-      throw new CompilationDatabaseError(`无法解释额外输入参数：${arg}。请检查编译记录或使用 arguments 数组。`);
+      throw new CompilationDatabaseError(`Cannot interpret extra input argument ${arg}. Check the compile command or use an arguments array.`);
     }
     args.push(arg);
   }
@@ -211,7 +211,7 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
     const target = /(?:^|\/|\s)arch\/arm64\//.test(paths) ? 'aarch64-unknown-linux-gnu'
       : /(?:^|\/|\s)arch\/x86\//.test(paths) && args.includes('-m64') ? 'x86_64-unknown-linux-gnu'
         : /(?:^|\/|\s)arch\/x86\//.test(paths) && args.includes('-m32') ? 'i386-unknown-linux-gnu' : undefined;
-    if (!target) throw new CompilationDatabaseError('内核编译记录没有明确的 Linux 目标架构。请在 kernelStructGraph.clangArgs 设置 --target，例如 --target=x86_64-unknown-linux-gnu；不会使用当前主机 ABI 猜测内核布局。');
+    if (!target) throw new CompilationDatabaseError('The kernel compile command has no explicit Linux target architecture. Set --target in kernelStructGraph.clangArgs, for example --target=x86_64-unknown-linux-gnu. Kernel layouts are not inferred from the host ABI.');
     args.unshift(`--target=${target}`);
   }
   if (!args.some((arg) => arg === '-x' || /^-x(?:c|cpp-output)/.test(arg))) args.unshift('-x', 'c');

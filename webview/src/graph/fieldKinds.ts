@@ -1,8 +1,8 @@
 import type { FieldKind } from '../../../shared/types';
 
 export const fieldKindLabels: Record<FieldKind, string> = {
-  embedded: '结构体', pointer: '指针', 'function-pointer': '回调', scalar: '值',
-  array: '数组', bitfield: '位域', union: '联合体',
+  embedded: 'Structs', pointer: 'Pointers', 'function-pointer': 'Callbacks', scalar: 'Values',
+  array: 'Arrays', bitfield: 'Bitfields', union: 'Unions',
 };
 
 export const fieldKinds = Object.keys(fieldKindLabels) as FieldKind[];

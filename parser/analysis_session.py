@@ -39,7 +39,7 @@ class AnalysisSession:
     def configure(self, c, library=None):
         if self.index is not None:
             if library != self.library:
-                raise RuntimeError('libclang 配置已变化，需要重新启动解析服务。')
+                raise RuntimeError('The libclang configuration has changed. Restart the parser service.')
             return
         from runtime_support import check_packaged_runtime
         check_packaged_runtime(library)

@@ -11,12 +11,12 @@ interface Props {
 
 export function MemoryLayout({ struct, expanded, onToggle, segments }: Props) {
   const layout = computeMemoryLayout(struct);
-  if (!layout.complete) return <div className="layout-unknown">布局未知：缺少完整的大小或偏移信息。<br />字段视图仍可用于展开关联类型。</div>;
+  if (!layout.complete) return <div className="layout-unknown">Layout unknown: complete size or offset information is missing.<br />Use the Fields view to expand related types.</div>;
   return (
     <div className="memory-layout">
       {struct.recordKind !== 'union' && struct.sizeBits! > 0 && <figure className="memory-strip-figure">
-        <figcaption><span>存储区间</span><code>0 → {formatBits(struct.sizeBits)}</code></figcaption>
-        <div className="memory-strip" aria-label="按字段大小比例绘制的内存布局">
+        <figcaption><span>Storage range</span><code>0 → {formatBits(struct.sizeBits)}</code></figcaption>
+        <div className="memory-strip" aria-label="Memory layout scaled by field size">
           {layout.segments.map((segment) => <span key={segment.id}
             className={segment.kind === 'padding' ? 'strip-padding' : `strip-${segment.field!.kind}`}
             title={`${segment.field?.name ?? 'Padding'} · offset ${formatBits(segment.offsetBits)} · size ${formatBits(segment.sizeBits)}`}
@@ -30,14 +30,14 @@ export function MemoryLayout({ struct, expanded, onToggle, segments }: Props) {
           <span className="layout-member" title={segment.field?.type}>{segment.field?.name ?? 'Padding'}</span>
           <code className="layout-size">{formatBits(segment.sizeBits)}</code>
           {segment.field?.targetStructId && <>
-            <button className="layout-expand nodrag nopan" aria-label={`${expanded.includes(segment.field.id) ? '收起' : '展开'} ${segment.field.name} 的关联类型`}
+            <button className="layout-expand nodrag nopan" aria-label={`${expanded.includes(segment.field.id) ? 'Collapse' : 'Expand'} related type for ${segment.field.name}`}
               onClick={() => onToggle(segment.field!.id)}>{expanded.includes(segment.field.id) ? '−' : '+'}</button>
             <Handle type="source" position={Position.Right} id={segment.field.id} isConnectable={false} />
           </>}
         </div>
       ))}
-      <div className="layout-end"><span>结构体结束</span><code>{formatBits(struct.sizeBits)}</code></div>
-      {struct.recordKind === 'union' && <p className="layout-note">联合体成员共享存储区域，偏移可能重叠。</p>}
+      <div className="layout-end"><span>End of record</span><code>{formatBits(struct.sizeBits)}</code></div>
+      {struct.recordKind === 'union' && <p className="layout-note">Union members share storage and may have overlapping offsets.</p>}
     </div>
   );
 }

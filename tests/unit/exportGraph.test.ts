@@ -28,10 +28,10 @@ describe('portable graph image export', () => {
     state.views[mockDataset.rootId] = 'fields';
     state.filters[mockDataset.rootId] = 'no-matching-field';
     const filtered = graphSvg(mockDataset, state).svg;
-    expect(filtered).toContain('0 行可见');
+    expect(filtered).toContain('0 visible rows');
     expect(filtered).toContain('device_driver');
     expect(filtered).toContain('marker-end');
     state.views[mockDataset.rootId] = 'collapsed';
-    expect(graphSvg(mockDataset, state).svg).toContain('已折叠');
+    expect(graphSvg(mockDataset, state).svg).toContain('Collapsed');
   });
 });

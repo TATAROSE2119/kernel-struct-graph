@@ -22,7 +22,7 @@ class RuntimeSupportTests(unittest.TestCase):
     def test_manual_kernel_requests_require_an_explicit_target(self):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder, 'probe.c'); file.write_text('struct kernel_probe { void *ptr; };')
-            with self.assertRaisesRegex(ParseError, '目标架构'):
+            with self.assertRaisesRegex(ParseError, 'target architecture'):
                 analyze({'filePath': str(file), 'content': file.read_text(), 'arguments': ['-x', 'c', '-D__KERNEL__']})
 
     def test_wheel_platlib_staging_checks_hash_and_preserves_the_previous_runtime_on_failure(self):

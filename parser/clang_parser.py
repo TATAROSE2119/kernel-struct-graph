@@ -54,7 +54,7 @@ def checked_diagnostics(c, tu):
         diagnostics.append(entry)
     errors = [item for item in diagnostics if item["severity"] in ("error", "fatal")]
     if errors:
-        raise ParseError("Clang 解析失败：" + errors[0]["message"] + "。请检查源码、-I、-D、语言标准与目标架构。", diagnostics)
+        raise ParseError("Clang parsing failed: " + errors[0]["message"] + ". Check the source, -I, -D, language standard, and target architecture.", diagnostics)
     return diagnostics
 
 
@@ -76,7 +76,7 @@ def target_information(cindex, tu):
     lib.clang_getClangVersion.errcheck = cindex._CXString.from_result
     info = lib.clang_getTranslationUnitTargetInfo(tu)
     if not info:
-        raise ParseError("Clang 未返回目标架构信息。")
+        raise ParseError("Clang did not return target architecture information.")
     try:
         return (lib.clang_TargetInfo_getTriple(info), lib.clang_TargetInfo_getPointerWidth(info),
                 lib.clang_getClangVersion())
@@ -88,20 +88,20 @@ def analyze(request, session=None):
     try:
         from clang import cindex as c
     except ImportError as error:
-        raise ParseError("缺少 libclang Python 依赖。请用所配置的 Python 安装 parser/requirements.txt。") from error
+        raise ParseError("The libclang Python bindings are missing. Install parser/requirements.txt using the configured Python interpreter.") from error
 
     session = session or AnalysisSession()
     try:
         session.configure(c, request.get("libclangPath"))
     except Exception as error:
-        raise ParseError(f"无法加载 libclang：{error}") from error
+        raise ParseError(f"Cannot load libclang: {error}") from error
 
     file_path = str(Path(request["filePath"]).resolve())
     translation_unit = os.path.abspath(request.get("translationUnit", file_path))
     arguments = list(request.get("arguments", ["-x", "c", "-std=gnu11"]))
     kernel = any(re.match(r'^-D__KERNEL__(?:=|$)', arg) or (arg == '-D' and index + 1 < len(arguments) and re.match(r'^__KERNEL__(?:=|$)', arguments[index + 1])) for index, arg in enumerate(arguments))
     if kernel and not target_argument(arguments):
-        raise ParseError('内核分析需要明确的目标架构，请通过编译数据库或 kernelStructGraph.clangArgs 设置 --target，避免使用宿主系统 ABI。')
+        raise ParseError('Kernel analysis requires an explicit target architecture. Set --target through the compilation database or kernelStructGraph.clangArgs to avoid using the host ABI.')
     arguments.extend(sdk_arguments(arguments))
     # The PyPI libclang wheel ships the shared library, but no builtin C headers.
     # Ask the configured driver for them instead of hardcoding an installation path.
@@ -109,9 +109,9 @@ def analyze(request, session=None):
         try:
             resource_dir = subprocess.check_output([request.get("clangPath", "clang"), "-print-resource-dir"], text=True, timeout=5).strip()
         except (OSError, subprocess.SubprocessError) as error:
-            raise ParseError("找不到可用的 Clang 驱动，请安装 clang 或配置 kernelStructGraph.clangPath。") from error
+            raise ParseError("No usable Clang driver was found. Install clang or configure kernelStructGraph.clangPath.") from error
         if not Path(resource_dir).is_dir():
-            raise ParseError("Clang 的 builtin headers 目录不存在，请检查 clangPath 或显式设置 -resource-dir。")
+            raise ParseError("The Clang builtin headers directory does not exist. Check clangPath or set -resource-dir explicitly.")
         arguments.append(f"-resource-dir={resource_dir}")
     unsaved = {str(Path(item["filePath"]).resolve()): item["content"] for item in request.get("unsavedFiles", [])}
     if "content" in request:
@@ -122,7 +122,7 @@ def analyze(request, session=None):
         declaration_entry = session.translation_unit(translation_unit, arguments, unsaved, c.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES)
         tu = declaration_entry['tu']
     except c.TranslationUnitLoadError as error:
-        raise ParseError("Clang 无法创建翻译单元。请检查文件路径与编译参数。") from error
+        raise ParseError("Clang could not create a translation unit. Check the file path and compiler arguments.") from error
 
     diagnostics = checked_diagnostics(c, tu)
 
@@ -166,7 +166,7 @@ def analyze(request, session=None):
         key = record_id(cursor)
         if key not in records:
             if len(records) >= 10000:
-                raise ParseError("单个翻译单元的记录类型超过 10000，请选择包含范围较小的 C 文件。")
+                raise ParseError("This translation unit contains more than 10,000 record types. Choose a C file with fewer includes.")
             records[key] = cursor
             queue.append(key)
         return key
@@ -293,12 +293,12 @@ def analyze(request, session=None):
         if source is None:
             source = Path(file_path).read_text()
         if type(offset) is not int or not 0 <= offset < len(source.encode("utf-8")):
-            raise ParseError("光标字节位置不在当前源码缓冲区内。")
+            raise ParseError("The cursor byte offset is outside the current source buffer.")
 
         def select_type(unit):
             file = unit.get_file(file_path)
             if file is None:
-                return {"status": "unresolved", "message": "当前编译上下文未包含目标文件，请重新选择编译记录。"}
+                return {"status": "unresolved", "message": "The current compilation context does not include the target file. Select another compile command."}
             cursor = c.Cursor.from_location(unit, c.SourceLocation.from_offset(unit, file, offset))
             supported = record_kinds | {
                 c.CursorKind.TYPE_REF, c.CursorKind.TYPEDEF_DECL, c.CursorKind.VAR_DECL,
@@ -307,7 +307,7 @@ def analyze(request, session=None):
                 c.CursorKind.UNARY_OPERATOR, c.CursorKind.PAREN_EXPR, c.CursorKind.UNEXPOSED_EXPR,
             }
             if cursor.kind not in supported:
-                return {"status": "unresolved", "message": "无法确定此位置的结构体类型。请将光标放在已启用代码中的类型名、变量名或成员名上；若代码受 CONFIG 控制，可通过 Analyze Current C File 选择对应编译上下文。"}
+                return {"status": "unresolved", "message": "Cannot resolve a struct type at this location. Place the cursor on a type, variable, or member in active code. For CONFIG-dependent code, use Analyze Current C File to select the appropriate compilation context."}
             value = cursor.type
             selected_aliases = []
             while True:
@@ -323,12 +323,12 @@ def analyze(request, session=None):
                     break
             if value.kind != c.TypeKind.RECORD:
                 return {"status": "not-record", "type": cursor.type.spelling,
-                        "message": f"此位置的类型为 {cursor.type.spelling or '未知'}，不对应结构体或联合体。"}
+                        "message": f"The type at this location is {cursor.type.spelling or 'unknown'}, which does not refer to a struct or union."}
             declaration = value.get_declaration()
             definition = declaration.get_definition()
             if not definition:
                 return {"status": "incomplete", "type": cursor.type.spelling,
-                        "message": f"{cursor.type.spelling} 仅有前置声明，当前编译上下文中缺少完整定义。"}
+                        "message": f"{cursor.type.spelling} only has a forward declaration; its complete definition is missing from the current compilation context."}
             key = add_record(definition)
             # Preserve a local typedef's name for anonymous records selected
             # inside a function, without walking every other function body.
@@ -345,7 +345,7 @@ def analyze(request, session=None):
                     c.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD if (request.get('analysis') or {}).get('relationships') else 0)
                 semantic_tu = semantic_entry['tu']
             except c.TranslationUnitLoadError as error:
-                raise ParseError("Clang 无法读取函数体以确定光标处的类型。") from error
+                raise ParseError("Clang could not read the function body to resolve the type at the cursor.") from error
             diagnostics = checked_diagnostics(c, semantic_tu)
             selection = select_type(semantic_tu)
 
@@ -372,8 +372,8 @@ def analyze(request, session=None):
         if selection and selection["status"] != "resolved":
             raise ParseError(selection["message"], diagnostics)
         if str(Path(translation_unit).resolve()) != file_path:
-            raise ParseError("所选翻译单元未包含此头文件，或当前 CONFIG 下没有该头文件的完整定义。请重新选择编译记录。", diagnostics)
-        raise ParseError("当前文件没有可用的 struct / union 定义。请分析含有完整定义的 C 文件或头文件。", diagnostics)
+            raise ParseError("The selected translation unit does not include this header, or its complete definitions are unavailable under the current CONFIG. Select another compile command.", diagnostics)
+        raise ParseError("No usable struct or union definitions were found in this file. Analyze a C file or header with complete definitions.", diagnostics)
 
     dependencies = []
     paths = {str(Path(translation_unit).resolve())} | {str(Path(item.include.name).resolve()) for item in tu.get_includes()}
@@ -393,8 +393,8 @@ def analyze(request, session=None):
                "selectedType": selection.get("structId") if selection else None, 'analysis': request.get('analysis')}
     fingerprint = hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
     dataset = {"id": f"clang:{fingerprint}", "title": Path(file_path).name,
-               "description": ("使用编译数据库中的翻译单元和配置解析；大小与偏移对应当前编译上下文。" if compilation["mode"] == "database"
-                               else "使用手动参数解析；未找到编译数据库，布局对应当前目标与显式参数。"),
+               "description": ("Parsed using the translation unit and configuration from the compilation database. Sizes and offsets apply to this compilation context." if compilation["mode"] == "database"
+                               else "Parsed using manual arguments. No compilation database was found; layouts apply to the selected target and explicit arguments."),
                "architecture": f"{triple} · {pointer_width}-bit", "rootId": candidates[0]["id"],
                "structs": output, "initialRelations": [], "dataSource": "clang", "sourceFile": file_path,
                "compileArgs": arguments, "parserVersion": version, "diagnostics": diagnostics, "compilation": compilation}
@@ -418,16 +418,16 @@ def main():
     try:
         request = json.load(sys.stdin)
         if not isinstance(request.get("filePath"), str) or not os.path.isabs(request["filePath"]):
-            raise ParseError("需要绝对路径的 C 源文件。")
+            raise ParseError("An absolute path to a C source file is required.")
         if not all(isinstance(arg, str) for arg in request.get("arguments", [])):
-            raise ParseError("编译参数必须为字符串数组。")
+            raise ParseError("Compiler arguments must be an array of strings.")
         result = analyze(request)
         status = 0
     except ParseError as error:
         result = {"ok": False, "error": str(error), "diagnostics": error.diagnostics}
         status = 2
     except Exception as error:
-        result = {"ok": False, "error": f"解析器错误：{error}", "diagnostics": []}
+        result = {"ok": False, "error": f"Parser error: {error}", "diagnostics": []}
         status = 2
     print(json.dumps(result, ensure_ascii=False))
     return status

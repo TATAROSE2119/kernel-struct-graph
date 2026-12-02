@@ -49,7 +49,7 @@ export class ClangParser {
   constructor(private readonly pythonPath: string, private readonly scriptPath: string) {}
 
   async parse(request: ClangRequest, signal?: AbortSignal): Promise<ClangResult> {
-    if (signal?.aborted) throw new ClangParseError('解析已取消。');
+    if (signal?.aborted) throw new ClangParseError('Parsing cancelled.');
     const key = createHash('sha256').update(JSON.stringify(request)).digest('hex');
     const cached = this.cache.get(key);
     if (cached) {
@@ -59,7 +59,7 @@ export class ClangParser {
     }
     const entry = { promise: Promise.resolve(null as unknown as ClangResult), pending: true };
     entry.promise = this.request<ClangResult>('analyze', request, signal).then((result) => {
-      if (!result.dataset?.structs?.length || !Array.isArray(result.dependencies)) throw new ClangParseError('Clang 解析器返回的数据不完整。');
+      if (!result.dataset?.structs?.length || !Array.isArray(result.dependencies)) throw new ClangParseError('The Clang parser returned incomplete data.');
       entry.pending = false;
       return result;
     }).catch((error: unknown) => {
@@ -93,7 +93,7 @@ export class ClangParser {
   }
 
   private start(library: string, cwd: string): void {
-    if (this.child && this.library !== library) this.stop(new ClangParseError('libclang 配置变化，重新启动服务。'));
+    if (this.child && this.library !== library) this.stop(new ClangParseError('The libclang configuration changed. Restarting the service.'));
     if (this.child) return;
     this.library = library; this.buffer = ''; this.stderr = '';
     const child = spawn(this.pythonPath, [join(dirname(this.scriptPath), 'service.py')], { cwd, stdio: 'pipe', windowsHide: true });
@@ -102,7 +102,7 @@ export class ClangParser {
     child.stdout.on('data', (chunk: string) => {
       if (this.child !== child) return;
       this.buffer += chunk;
-      if (Buffer.byteLength(this.buffer) > 32 * 1024 * 1024) { this.stop(new ClangParseError('解析结果超过 32 MiB，请缩小分析范围。')); return; }
+      if (Buffer.byteLength(this.buffer) > 32 * 1024 * 1024) { this.stop(new ClangParseError('The parser result exceeds 32 MiB. Reduce the analysis scope.')); return; }
       let newline: number;
       while ((newline = this.buffer.indexOf('\n')) >= 0) {
         const line = this.buffer.slice(0, newline); this.buffer = this.buffer.slice(newline + 1);
@@ -111,30 +111,30 @@ export class ClangParser {
           if (!this.active || this.active.id !== value.id) continue;
           const pending = this.active; this.active = undefined; pending.cleanup();
           this.refs(false);
-          this.idle = setTimeout(() => this.stop(new ClangParseError('解析服务空闲退出。')), 120_000); this.idle.unref();
+          this.idle = setTimeout(() => this.stop(new ClangParseError('The parser service stopped after being idle.')), 120_000); this.idle.unref();
           if (value.ok) pending.resolve(value);
-          else pending.reject(new ClangParseError(value.error ?? '解析服务失败。', value.diagnostics ?? []));
-        } catch (error) { this.stop(new ClangParseError(`解析服务返回了无效数据：${String(error)}`)); }
+          else pending.reject(new ClangParseError(value.error ?? 'The parser service failed.', value.diagnostics ?? []));
+        } catch (error) { this.stop(new ClangParseError(`The parser service returned invalid data: ${String(error)}`)); }
       }
     });
     child.stderr.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-8000); });
     child.stdin.on('error', () => { /* process error/exit reports the failure */ });
     child.on('error', (error: NodeJS.ErrnoException) => {
-      if (this.child === child) this.stop(new ClangParseError(error.code === 'ENOENT' ? '找不到 Python。请配置 kernelStructGraph.pythonPath。' : `无法启动解析服务：${error.message}`));
+      if (this.child === child) this.stop(new ClangParseError(error.code === 'ENOENT' ? 'Python was not found. Configure kernelStructGraph.pythonPath.' : `Cannot start the parser service: ${error.message}`));
     });
-    child.on('exit', () => { if (this.child === child) this.stop(new ClangParseError(`解析服务意外退出。${this.stderr.trim()}`)); });
+    child.on('exit', () => { if (this.child === child) this.stop(new ClangParseError(`The parser service exited unexpectedly. ${this.stderr.trim()}`)); });
   }
 
   private rpc(method: string, params: any, signal?: AbortSignal): Promise<any> {
-    if (this.disposed) return Promise.reject(new ClangParseError('解析服务已关闭。'));
-    if (signal?.aborted) return Promise.reject(new ClangParseError('解析已取消。'));
+    if (this.disposed) return Promise.reject(new ClangParseError('The parser service is closed.'));
+    if (signal?.aborted) return Promise.reject(new ClangParseError('Parsing cancelled.'));
     clearTimeout(this.idle);
     const request = params.request ?? params;
     this.start(['analyze', 'index', 'verifyLayouts', 'runtimeInfo'].includes(method) ? request.libclangPath ?? '' : this.library, request.cwd ?? dirname(this.scriptPath));
     this.refs(true);
     return new Promise((resolve, reject) => {
-      const abort = () => this.stop(new ClangParseError('解析已取消。'));
-      const timeout = setTimeout(() => this.stop(new ClangParseError('Clang 解析超时，请选择较小的翻译单元。')), 30_000);
+      const abort = () => this.stop(new ClangParseError('Parsing cancelled.'));
+      const timeout = setTimeout(() => this.stop(new ClangParseError('Clang parsing timed out. Select a smaller translation unit.')), 30_000);
       const id = ++this.serial;
       this.active = { id, resolve, reject, cleanup: () => { clearTimeout(timeout); signal?.removeEventListener('abort', abort); } };
       signal?.addEventListener('abort', abort, { once: true });
@@ -148,7 +148,7 @@ export class ClangParser {
     const active = this.active; this.active = undefined;
     active?.cleanup(); active?.reject(reason); child?.kill(); this.buffer = '';
   }
-  dispose(): void { this.disposed = true; this.cache.clear(); this.stop(new ClangParseError('解析服务已关闭。')); }
+  dispose(): void { this.disposed = true; this.cache.clear(); this.stop(new ClangParseError('The parser service is closed.')); }
 }
 
 export class ClangParserPool {

@@ -56,51 +56,51 @@ export const StructNode = memo(function StructNode({ id, data, selected }: NodeP
           <h2><span>{struct.recordKind ?? 'struct'} </span>{struct.name}</h2>
         </div></div>
         <div className="node-header-actions">
-        {struct.source && <button className="source-button nodrag nopan" aria-label={`跳转 ${struct.name} 定义`} title={`${struct.source.file}:${struct.source.line}`} onClick={() => data.onSource()}>↗</button>}
+        {struct.source && <button className="source-button nodrag nopan" aria-label={`Go to definition of ${struct.name}`} title={`${struct.source.file}:${struct.source.line}`} onClick={() => data.onSource()}>↗</button>}
         <button className="collapse-button nodrag nopan" onClick={() => data.onView(collapsed ? 'fields' : 'collapsed')}
-          aria-label={`${collapsed ? '展开' : '折叠'} ${struct.name} 字段`} title="折叠或展开字段">{collapsed ? '⌄' : '⌃'}</button>
+          aria-label={`${collapsed ? 'Expand' : 'Collapse'} fields in ${struct.name}`} title="Collapse or expand fields">{collapsed ? '⌄' : '⌃'}</button>
         </div>
       </header>
-      <div className="node-meta"><span>{formatBits(struct.sizeBits)}</span><span>align {formatBits(struct.alignBits)}</span><span className="source-badge">{struct.layoutSource === 'mock' ? '模拟' : struct.layoutSource === 'clang' ? 'Clang' : struct.layoutSource}</span></div>
-      {collapsed ? <div className="collapsed-summary">{struct.fields.length} 个字段 · {expanded.length} 条已展开关系<Handle type="source" position={Position.Right} id="summary" isConnectable={false} /></div> : <>
-        <div className="node-tabs nodrag nopan" role="tablist" aria-label={`${struct.name} 视图`}>
+      <div className="node-meta"><span>{formatBits(struct.sizeBits)}</span><span>align {formatBits(struct.alignBits)}</span><span className="source-badge">{struct.layoutSource === 'mock' ? 'Demo' : struct.layoutSource === 'clang' ? 'Clang' : struct.layoutSource}</span></div>
+      {collapsed ? <div className="collapsed-summary">Fields: {struct.fields.length} · Expanded: {expanded.length}<Handle type="source" position={Position.Right} id="summary" isConnectable={false} /></div> : <>
+        <div className="node-tabs nodrag nopan" role="tablist" aria-label={`${struct.name} views`}>
           <button role="tab" aria-selected={view === 'fields'} onClick={() => data.onView('fields')}>Fields <span>{struct.fields.length}</span></button>
           <button role="tab" aria-selected={view === 'layout'} onClick={() => data.onView('layout')}>Memory Layout</button>
         </div>
-        <div className="node-kind-filter nodrag nopan" role="group" aria-label={`${struct.name} 字段类型筛选`}>
-          <div className="kind-filter-heading"><span>只显示</span><span>可多选</span></div>
+        <div className="node-kind-filter nodrag nopan" role="group" aria-label={`${struct.name} field type filters`}>
+          <div className="kind-filter-heading"><span>Show only</span><span>Select multiple</span></div>
           <div className="kind-filter-options">
-            <button aria-pressed={!data.kindFilters.length} onClick={() => data.onKindFilters([])}>全部</button>
+            <button aria-pressed={!data.kindFilters.length} onClick={() => data.onKindFilters([])}>All</button>
             {fieldKinds.map((kind) => <button key={kind} aria-pressed={data.kindFilters.includes(kind)}
-              title={kind === 'embedded' ? '按值嵌入的结构体成员' : `显示${fieldKindLabels[kind]}成员`}
+              title={kind === 'embedded' ? 'Structure members embedded by value' : `Show ${fieldKindLabels[kind].toLowerCase()}`}
               onClick={() => data.onKindFilters(data.kindFilters.includes(kind) ? data.kindFilters.filter((value) => value !== kind) : [...data.kindFilters, kind])}>
               {fieldKindLabels[kind]} <span aria-hidden="true">{struct.fields.filter((field) => field.kind === kind).length}</span>
             </button>)}
           </div>
-          {filtering && <div className="filter-count">显示 {content.matchingFields.length} / {struct.fields.length} 个字段</div>}
+          {filtering && <div className="filter-count">Fields: {content.matchingFields.length} / {struct.fields.length}</div>}
         </div>
         {view === 'fields' && (struct.fields.length > PAGE_SIZE || data.filter) && <div className="node-search nodrag nopan">
-          <input aria-label={`筛选 ${struct.name} 字段`} placeholder="筛选字段名称或类型…" value={data.filter} maxLength={200} onChange={(event) => data.onFilter(event.target.value)} />
-          {data.filter && <button aria-label={`清除 ${struct.name} 字段筛选`} onClick={() => data.onFilter('')}>×</button>}
+          <input aria-label={`Filter fields in ${struct.name}`} placeholder="Filter by field name or type…" value={data.filter} maxLength={200} onChange={(event) => data.onFilter(event.target.value)} />
+          {data.filter && <button aria-label={`Clear field filter for ${struct.name}`} onClick={() => data.onFilter('')}>×</button>}
         </div>}
         {hasLayout ? <MemoryLayout struct={struct} expanded={expanded} onToggle={data.onToggle} segments={content.segments} /> : <>
-          {view === 'layout' && <div className="layout-unknown">布局未知，保留字段关系供继续探索。</div>}
-          {struct.incomplete && <div className="layout-unknown">仅有前置声明，缺少完整定义；大小与布局未知。</div>}
+          {view === 'layout' && <div className="layout-unknown">Layout unknown. Field relationships remain available for exploration.</div>}
+          {struct.incomplete && <div className="layout-unknown">Only a forward declaration is available. Size and layout are unknown without a complete definition.</div>}
           <div className="field-list">{content.fields.map((field) => <FieldRow key={field.id} field={field} expanded={expanded.includes(field.id)} onToggle={() => data.onToggle(field.id)} onSource={() => data.onSource(field.id)} />)}</div>
         </>}
-        {!content.totalRows && filtering && <div className="layout-unknown">没有匹配的字段。可选择其他类型或点击“全部”。</div>}
-        {hasLayout && !!data.kindFilters.length && <p className="layout-note">表格已按字段类型筛选；内存条和 Padding 总量显示完整布局。</p>}
-        {content.totalPages > 1 && <nav className="node-pager nodrag nopan" aria-label={`${struct.name} 字段分页`}>
-          <button aria-label={`${struct.name} 上一页`} disabled={content.page === 0} onClick={() => data.onPage(content.page - 1)}>‹</button>
-          <span>{content.page + 1} / {content.totalPages} · {content.totalRows} 项</span>
-          <button aria-label={`${struct.name} 下一页`} disabled={content.page === content.totalPages - 1} onClick={() => data.onPage(content.page + 1)}>›</button>
+        {!content.totalRows && filtering && <div className="layout-unknown">No matching fields. Select another kind or click "All".</div>}
+        {hasLayout && !!data.kindFilters.length && <p className="layout-note">The table is filtered by field kind. The memory strip and total padding show the complete layout.</p>}
+        {content.totalPages > 1 && <nav className="node-pager nodrag nopan" aria-label={`${struct.name} field pages`}>
+          <button aria-label={`${struct.name} previous page`} disabled={content.page === 0} onClick={() => data.onPage(content.page - 1)}>‹</button>
+          <span>{content.page + 1} / {content.totalPages} · {content.totalRows} items</span>
+          <button aria-label={`${struct.name} next page`} disabled={content.page === content.totalPages - 1} onClick={() => data.onPage(content.page + 1)}>›</button>
         </nav>}
-        {!!hiddenRelations && <div className="hidden-relations">{hiddenRelations} 条关系来自其他页或被筛选字段，连接至标题。</div>}
+        {!!hiddenRelations && <div className="hidden-relations">{hiddenRelations} {hiddenRelations === 1 ? 'relation' : 'relations'} from other pages or filtered fields connect to the header.</div>}
         <footer className="node-footer nodrag nopan">
-          <button onClick={data.onExpandAll} disabled={!relatedFields.length || relatedFields.every((field) => expanded.includes(field.id))}>展开一层 <span>↗</span></button>
-          <button onClick={data.onCollapseRelations} disabled={!expanded.length}>收起关系</button>
+          <button onClick={data.onExpandAll} disabled={!relatedFields.length || relatedFields.every((field) => expanded.includes(field.id))}>Expand one level <span>↗</span></button>
+          <button onClick={data.onCollapseRelations} disabled={!expanded.length}>Collapse relations</button>
         </footer>
-        {view === 'layout' && <div className="padding-total">Padding <code>{formatBits(layout.paddingBits)}</code><span>偏移单位：B / bit</span></div>}
+        {view === 'layout' && <div className="padding-total">Padding <code>{formatBits(layout.paddingBits)}</code><span>Offsets: B / bit</span></div>}
       </>}
     </article>
   );

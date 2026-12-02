@@ -12,9 +12,9 @@ def analyze_kernel(c, tu, scope_files, add_record, record_id, location, limit=12
     result = {'scopeFiles': sorted(scope_files), 'ownership': [], 'callbacks': [],
               'accesses': [], 'calls': [], 'parameterAccesses': [], 'unresolved': [],
               'truncated': False, 'evidenceLimit': limit,
-              'limitations': ['范围限于 scopeFiles 内的源码；未收录的头文件内联函数及编译单元不代表没有访问。',
-                              '跨函数追踪限于直接参数转发与直接解引用，深度最多 8；不进行通用别名或路径可达性证明。',
-                              '宏展开内部的普通成员访问暂不作为已确认结果；回调绑定是静态源码事实，不是运行时调用目标。']}
+              'limitations': ['Coverage is limited to source files in scopeFiles. Missing header inline functions or translation units do not imply that no accesses exist.',
+                              'Cross-function tracing covers direct argument forwarding and direct dereferences, up to eight levels. It does not prove general aliasing or path reachability.',
+                              'Ordinary member accesses inside macro expansions are not confirmed results. Callback bindings describe static assignments, not runtime call targets.']}
     seen, count = set(), 0
     sources = {}
     array_kinds = {c.TypeKind.CONSTANTARRAY, c.TypeKind.INCOMPLETEARRAY, c.TypeKind.VARIABLEARRAY}
@@ -126,7 +126,7 @@ def analyze_kernel(c, tu, scope_files, add_record, record_id, location, limit=12
                      if node.kind == c.CursorKind.DECL_REF_EXPR and node.referenced and node.referenced.kind == c.CursorKind.FUNCTION_DECL}
         if any(node.kind == c.CursorKind.CALL_EXPR for node in nodes):
             emit('unresolved', {'kind': 'callback-factory', **info, 'source': source,
-                 'expression': text(value), 'reason': '赋值来自函数返回值，无法确认运行时回调目标。'})
+                 'expression': text(value), 'reason': 'The assignment comes from a function return value; the runtime callback target cannot be confirmed.'})
             return
         for target in functions.values():
             emit('callbacks', {**info, 'target': function_info(target), 'source': source,
@@ -259,7 +259,7 @@ def analyze_kernel(c, tu, scope_files, add_record, record_id, location, limit=12
                 if not current and part != member.split('.')[-1]: leaf = None; break
         if not owner or not leaf:
             emit('unresolved', {'kind': 'ownership', 'macro': name, 'source': location(macro), 'expression': text(macro),
-                               'reason': '无法唯一确定宿主类型或验证成员路径。'})
+                               'reason': 'Cannot uniquely resolve the owner type or verify the member path.'})
             continue
         target = record_type(leaf.type)
         emit('ownership', {'kind': 'container-of' if 'container' in name or name == 'from_timer' else 'list-owner',

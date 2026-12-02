@@ -142,7 +142,7 @@ describe('persistent analysis and SQLite workspace index', () => {
     const controller = new AbortController();
     const pending = parser.parse({ ...input, content: Array.from({ length: 10000 }, (_, i) => `struct item_${i} { long n[8]; };`).join('\n') }, controller.signal);
     const timer = setTimeout(() => controller.abort(), 10);
-    await expect(pending).rejects.toThrow('取消');
+    await expect(pending).rejects.toThrow('cancelled');
     clearTimeout(timer);
     const next = await parser.parse({ ...input, target: { offsetBytes: 7 } });
     expect(next.dataset.structs[0]!.name).toBe('item');

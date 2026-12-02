@@ -3,7 +3,7 @@ import base64
 import json
 from pathlib import Path
 
-root_files = ['package.json', 'package-lock.json', 'README.md', 'CHANGELOG.md', 'LICENSE',
+root_files = ['package.json', 'package-lock.json', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'LICENSE',
               'THIRD_PARTY_NOTICES.md', 'tsconfig.json', 'vitest.config.ts', 'playwright.config.ts', '.gitignore', '.vscodeignore']
 folders = ['src', 'shared', 'webview', 'parser', 'scripts', 'tests', 'examples', 'media', 'docs', '.github', '.vscode']
 files = [Path(name) for name in root_files]

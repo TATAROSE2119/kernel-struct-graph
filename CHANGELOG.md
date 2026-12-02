@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.1 — English interface and bilingual documentation
+
+- Use English throughout the graph interface, accessible labels, parser messages,
+  environment checks, index reports, and image export and clipboard feedback.
+- Provide English and Simplified Chinese READMEs with language-switching links.
+- Include the Chinese README in platform packages and source exports.
+- Keep exported English labels aligned and wrap the image legend to fit small graphs.
+
 ## 0.11.0 — First public preview
 
 - Open C structures from the editor context menu in the secondary sidebar.

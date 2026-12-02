@@ -26,7 +26,7 @@ describe('memory layout', () => {
     expect(layout.paddingBits).toBe(24);
     expect(layout.segments[1]?.offsetBits).toBe(3);
     expect(formatBits(3)).toBe('3 bit');
-    expect(formatBits(undefined)).toBe('未知');
+    expect(formatBits(undefined)).toBe('unknown');
   });
 
   it('does not double-count overlapping union members', () => {

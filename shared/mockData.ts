@@ -76,8 +76,8 @@ export const mockDataset: StructDataset = {
   dataSource: 'mock',
   id: 'linux-driver-demo-v1',
   title: 'PCI Driver Model',
-  description: '精简模拟数据，非真实 Linux 内核布局。点击关联字段，探索类型之间的关系。',
-  architecture: '64-bit · 模拟 ABI',
+  description: 'Simplified demo data, not actual Linux kernel layouts. Click related fields to explore type relationships.',
+  architecture: '64-bit · demo ABI',
   rootId: 'demo:pci_driver',
   structs,
   initialRelations: [

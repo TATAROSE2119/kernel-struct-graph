@@ -195,7 +195,7 @@ body.vscode-high-contrast { --accent: #76f4dc; --grid: #57606c; }
   .dataset-title { min-width: 0; max-width: 100%; }
   .dataset-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toolbar-actions { flex-wrap: wrap; }
-  .toolbar-actions select { width: 130px; min-width: 0; }
+  .toolbar-actions select { flex: 1 1 140px; min-width: 130px; max-width: 100%; }
   .demo-notice { max-height: 44px; overflow: auto; flex-shrink: 0; }
   .compilation-context, .parse-diagnostics { padding: 8px 12px; flex-shrink: 0; }
   .status-bar { gap: 7px; font-size: 9px; flex-shrink: 0; }

@@ -15,7 +15,7 @@ export interface MemoryLayout {
 }
 
 export function formatBits(bits: number | undefined): string {
-  if (bits === undefined || !Number.isSafeInteger(bits) || bits < 0) return '未知';
+  if (bits === undefined || !Number.isSafeInteger(bits) || bits < 0) return 'unknown';
   return bits % 8 === 0 ? `${bits / 8} B` : `${bits} bit`;
 }
 

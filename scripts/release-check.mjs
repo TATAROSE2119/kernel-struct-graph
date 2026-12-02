@@ -10,7 +10,7 @@ const repository = typeof manifest.repository === 'string' ? manifest.repository
 check('repository', /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\.git)?$/.test(repository ?? ''), 'Configure the actual project GitHub repository.');
 check('version', /^\d+\.\d+\.\d+$/.test(manifest.version), manifest.version);
 check('preview', manifest.preview === true, 'First public release is a preview.');
-for (const file of ['README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md', 'media/icon.png', 'media/struct-map-preview.png', '.github/workflows/publish.yml']) {
+for (const file of ['README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md', 'media/icon.png', 'media/struct-map-preview.png', '.github/workflows/publish.yml']) {
   check(file, existsSync(file), 'Required release material.');
 }
 if (existsSync('media/icon.png')) {
@@ -19,6 +19,9 @@ if (existsSync('media/icon.png')) {
 }
 const readme = await readFile('README.md', 'utf8');
 check('portable-readme', !/\/home\/tatarose|local-dev|UNLICENSED/.test(readme), 'Public instructions must not contain development placeholders or machine paths.');
+const chineseReadme = await readFile('README.zh-CN.md', 'utf8');
+check('readme-language-links', readme.includes('](README.zh-CN.md)') && chineseReadme.includes('](README.md)'), 'English and Chinese READMEs must link to each other.');
+check('portable-chinese-readme', !/\/home\/tatarose|local-dev|UNLICENSED/.test(chineseReadme), 'Chinese installation instructions must also be portable.');
 check('changelog-version', (await readFile('CHANGELOG.md', 'utf8')).includes(`## ${manifest.version}`), 'Changelog matches the packaged version.');
 await mkdir('artifacts', { recursive: true });
 const report = { version: manifest.version, publisher: manifest.publisher, repository, ready: checks.every((entry) => entry.passed), checks };

@@ -146,7 +146,7 @@ def index_context(db, params, session):
     summary['flowConfiguration'] = [request['cwd'], *[arg for arg in args if not arg.startswith(('-DKBUILD_BASENAME=', '-DKBUILD_MODNAME=', '-D__KBUILD_MODNAME='))]]
     summary['databaseStamp'] = stamp(params.get('databasePath', compilation.get('database', ''))) if (compilation := dataset.get('compilation', {})) else None
     if snapshot_only:
-        return {'ok': True, 'summary': {**summary, 'status': 'snapshot-only', 'message': '存在未保存的源码缓冲区，仅返回当前分析快照，不写入持久索引。'}}
+        return {'ok': True, 'summary': {**summary, 'status': 'snapshot-only', 'message': 'Unsaved source buffers are present. Only the current analysis snapshot is returned; the persistent index is not updated.'}}
     inputs = list(result.get('cacheInputs', result['dependencies']))
     from clang import cindex
     compiler = shutil.which(request.get('clangPath', 'clang'))
@@ -245,7 +245,7 @@ def query(db, params):
                 item['targetDefinitions'] = [{**dict(row), 'architecture': contexts[row['context_key']]['architecture'],
                                               'compilation': contexts[row['context_key']]['compilation']} for row in definitions]
     else:
-        raise ParseError('未知索引查询类型。')
+        raise ParseError('Unknown index query type.')
     return {'ok': True, 'results': output, 'coverage': {'freshContexts': len(contexts), 'staleContexts': db.execute('SELECT count(*) FROM contexts WHERE stale=1').fetchone()[0],
             'relationshipContexts': db.execute('SELECT count(*) FROM contexts WHERE stale=0 AND analysis=1').fetchone()[0],
             'traversalLimited': locals().get('traversal_limited', False)}, 'limit': limit, 'possiblyTruncated': len(output) >= limit}
@@ -272,4 +272,4 @@ def handle_index_request(method, params, session):
                 summary = json.loads(row['summary']); summary['force'] = True
                 db.execute('UPDATE contexts SET stale=1,summary=? WHERE key=?', (encoded(summary), row['key']))
             return {'ok': True}
-        raise ParseError('未知后端请求。')
+        raise ParseError('Unknown backend request.')

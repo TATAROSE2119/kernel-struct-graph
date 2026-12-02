@@ -1,10 +1,12 @@
 # Kernel Struct Graph
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 Explore C structures while reading Linux kernel and driver code. Right-click a
 structure name, variable or member expression and choose **View Struct Map** to
 open an interactive graph in VS Code's secondary sidebar.
 
-**First public preview · MIT licensed · VS Code 1.106+**
+**Preview · MIT licensed · VS Code 1.106+**
 
 ![PCI driver structure map](media/struct-map-preview.png)
 
@@ -25,12 +27,13 @@ the selected architecture, generated headers and kernel configuration.
 - Export the current expanded graph as PNG or SVG, or **copy it as a PNG image**
   to paste into a document or conversation.
 
-Graph controls currently use Chinese labels; editor and command palette entries
-use English command names.
+The extension interface, commands, built-in diagnostics, and exported graph
+labels are in English. This README is also available in [Simplified Chinese](README.zh-CN.md).
 
 ## Install and open your first map
 
-1. Install the preview in the environment that contains your source workspace.
+1. Install the preview from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=TATAROSE.kernel-struct-graph)
+   in the environment that contains your source workspace.
    For a downloaded VSIX, run **Extensions: Install from VSIX...** and choose the
    package matching that environment's operating system and CPU.
 2. Provide **Python 3.9+** and a **Clang driver**. The extension bundles libclang
@@ -41,7 +44,7 @@ use English command names.
 4. Open a `.c` or `.h` file. Place the cursor on a structure type, variable or
    member expression, then right-click **View Struct Map**.
 5. Click a member's **+** to expand its target type. Switch between **Fields** and
-   **Memory Layout**. Use **导出图片** to save an image or **复制图片** to copy it.
+   **Memory Layout**. Use **Export Image** to save an image or **Copy Image** to copy it.
 
 **Open Demo Graph** provides a clearly labeled, simplified sample without local
 parsing dependencies. Local source parsing requires a trusted workspace.
@@ -106,8 +109,8 @@ pointer aliasing, arbitrary macro internals and complete path-sensitive analysis
 are outside this preview's coverage. An empty query is not proof of no accesses.
 
 **Verify Layout with DWARF or BTF** optionally uses `pahole` to compare an existing
-matching build artifact. Independent object-symbol checks require a suitable
-compiler and GNU-style `nm`. Missing tools or debug information are reported as
+matching build artifact. Independent object-symbol checks require a compiler
+that produces ELF objects and GNU-style `nm`. Missing tools or debug information are reported as
 unavailable, rather than a successful verification. These checks are optional
 and do not prevent core structure browsing.
 

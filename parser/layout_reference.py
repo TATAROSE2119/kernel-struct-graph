@@ -19,7 +19,7 @@ def verify_layouts(params, session):
     compiler = params.get('referenceCompiler', 'gcc')
     nm = shutil.which('nm')
     if not shutil.which(compiler) or not nm:
-        return {'ok': True, 'status': 'unavailable', 'reason': '需要独立 C 编译器（默认 gcc）和 nm；未生成校验通过结论。'}
+        return {'ok': True, 'status': 'unavailable', 'reason': 'An independent C compiler (gcc by default) and nm are required. No successful verification result was produced.'}
     checks = []
     for target in ['-m64', '-m32']:
         with tempfile.TemporaryDirectory(prefix='ksg-layout-') as directory:
@@ -46,7 +46,7 @@ def verify_layouts(params, session):
             try:
                 subprocess.run([compiler, '-x', 'c', '-std=gnu11', target, '-c', str(file), '-o', str(obj)], capture_output=True, text=True, check=True, timeout=15)
                 if obj.read_bytes()[:4] != b'\x7fELF':
-                    checks.append({'target': target, 'status': 'unavailable', 'reason': '该参考校验需要 ELF 对象的真实符号大小；当前编译器输出不是 ELF（例如 macOS Mach-O），不会把 nm 的零大小当作布局差异。'})
+                    checks.append({'target': target, 'status': 'unavailable', 'reason': 'This reference check requires actual symbol sizes from an ELF object. The compiler produced a different format, such as macOS Mach-O; zero sizes from nm are not treated as layout mismatches.'})
                     continue
                 output = subprocess.check_output([nm, '-S', '--defined-only', '--format=posix', str(obj)], text=True, timeout=5)
             except (OSError, subprocess.SubprocessError) as error:
@@ -55,27 +55,27 @@ def verify_layouts(params, session):
             differences = [{'symbol': name, 'clangBits': value, 'compilerBits': sizes.get(name)} for name, value in expected.items() if sizes.get(name) != value]
             checks.append({'target': target, 'status': 'passed' if not differences else 'mismatch', 'compiler': compiler,
                            'architecture': parsed['dataset']['architecture'], 'valuesChecked': len(expected), 'differences': differences})
-    return {'ok': True, 'checks': checks, 'scope': '固定的独立 C 布局样例；对象文件未执行，不代表任意内核配置的二进制布局均一致。'}
+    return {'ok': True, 'checks': checks, 'scope': 'Fixed, independent C layout samples. Object files were not executed; this does not verify binary layouts for arbitrary kernel configurations.'}
 
 
 def verify_binary(params):
     binary, record = params['binary'], params['record']
     if not shutil.which('pahole'):
-        return {'ok': True, 'status': 'unavailable', 'reason': '未找到 pahole。'}
+        return {'ok': True, 'status': 'unavailable', 'reason': 'pahole was not found.'}
     try:
         output = subprocess.check_output(['pahole', '-C', record['name'], binary], text=True, stderr=subprocess.PIPE, timeout=20)
     except (OSError, subprocess.SubprocessError) as error:
-        return {'ok': True, 'status': 'unavailable', 'reason': '无法读取该类型的 DWARF/BTF 布局，可能缺少调试类型信息。', 'detail': getattr(error, 'stderr', str(error))}
+        return {'ok': True, 'status': 'unavailable', 'reason': 'Cannot read the DWARF/BTF layout of this type. Debug type information may be missing.', 'detail': getattr(error, 'stderr', str(error))}
     match = re.search(r'/\* size: (\d+)', output)
     if not match:
-        return {'ok': True, 'status': 'unavailable', 'reason': 'pahole 输出中没有可靠的类型大小。', 'output': output}
+        return {'ok': True, 'status': 'unavailable', 'reason': 'The pahole output does not contain a reliable type size.', 'output': output}
     differences, unverified, checked = [], [], 0
     if int(match.group(1)) * 8 != record.get('sizeBits'):
         differences.append({'kind': 'sizeof', 'clangBits': record.get('sizeBits'), 'binaryBits': int(match.group(1)) * 8})
     for field in record['fields']:
         lines = [line for line in output.splitlines() if re.search(r'\b' + re.escape(field['name']) + r'\b', line) and re.search(r'/\*\s*\d+\s+\d+\s*\*/', line)]
         if field['kind'] == 'bitfield' or len(lines) != 1:
-            unverified.append({'member': field['name'], 'reason': '位域或输出存在歧义，需要专门的调试信息解码。'}); continue
+            unverified.append({'member': field['name'], 'reason': 'This is a bitfield or the output is ambiguous; dedicated debug information decoding is required.'}); continue
         offset, size = map(int, re.search(r'/\*\s*(\d+)\s+(\d+)\s*\*/', lines[0]).groups())
         checked += 1
         if (offset * 8, size * 8) != (field.get('offsetBits'), field.get('sizeBits')):
@@ -83,4 +83,4 @@ def verify_binary(params):
                                 'clangSizeBits': field.get('sizeBits'), 'binarySizeBits': size * 8})
     return {'ok': True, 'status': 'mismatch' if differences else 'partial' if unverified else 'passed', 'binary': binary,
             'type': record['name'], 'fieldsChecked': checked, 'differences': differences, 'unverified': unverified,
-            'scope': '类型大小与可明确解码的字段偏移/大小；对齐值未验证。', 'paholeOutput': output}
+            'scope': 'Type size and unambiguous field offsets and sizes. Alignment was not verified.', 'paholeOutput': output}

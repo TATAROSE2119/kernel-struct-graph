@@ -181,13 +181,13 @@ class ClangParserTests(unittest.TestCase):
             offset = source.index('(void)' + word) + len('(void)')
             result = self.parse(source, target={'offsetBytes': offset})
             self.assertEqual(result['selection']['status'], 'not-record')
-            self.assertIn('不对应结构体', result['selection']['message'])
+            self.assertIn('does not refer to a struct', result['selection']['message'])
 
     def test_selected_forward_declaration_is_reported_as_incomplete(self):
         source = 'struct opaque; struct root { int value; }; struct opaque *ptr;'
         result = self.parse(source, target={'offsetBytes': source.index('ptr')})
         self.assertEqual(result['selection']['status'], 'incomplete')
-        self.assertIn('前置声明', result['selection']['message'])
+        self.assertIn('forward declaration', result['selection']['message'])
 
     def test_selection_uses_dirty_headers_and_reports_function_body_errors(self):
         header = self.root / 'types.h'

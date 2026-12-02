@@ -17,7 +17,7 @@ from layout_reference import verify_layouts, verify_binary
 
 class KernelAnalysisTests(unittest.TestCase):
     def test_non_elf_reference_objects_are_unavailable_instead_of_false_layout_mismatches(self):
-        if not shutil.which('gcc') or not shutil.which('nm'): self.skipTest('需要 gcc 和 nm')
+        if not shutil.which('gcc') or not shutil.which('nm'): self.skipTest('gcc and nm are required')
         original = subprocess.run
         def compiler_output(argv, *args, **kwargs):
             if argv[0] == 'gcc' and '-c' in argv:
@@ -62,12 +62,12 @@ class KernelAnalysisTests(unittest.TestCase):
         result = verify_layouts({}, AnalysisSession())
         if result.get('status') == 'unavailable': self.skipTest(result['reason'])
         checked = [item for item in result['checks'] if item['status'] != 'unavailable']
-        if not checked: self.skipTest('当前平台的编译器 / nm 不支持独立对象符号校验')
+        if not checked: self.skipTest('The compiler / nm on this platform does not support independent object-symbol checks')
         self.assertTrue(checked)
         self.assertTrue(all(item['status'] == 'passed' and item['valuesChecked'] >= 30 for item in checked))
 
     def test_debug_object_comparison_reports_verified_fields_and_detects_a_mismatch(self):
-        if not shutil.which('gcc') or not shutil.which('pahole'): self.skipTest('需要 gcc 与 pahole')
+        if not shutil.which('gcc') or not shutil.which('pahole'): self.skipTest('gcc and pahole are required')
         source = 'struct check { char a; int b; }; struct check global;'
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / 'probe.c'; file.write_text(source)
