@@ -2,7 +2,7 @@
   "name": "kernel-struct-graph",
   "displayName": "Kernel Struct Graph",
   "description": "Explore C structs and Linux kernel layouts with interactive type maps, source navigation, persistent indexes, and image export.",
-  "version": "0.11.5",
+  "version": "0.11.6",
   "publisher": "TATAROSE",
   "license": "MIT",
   "private": true,
@@ -165,6 +165,15 @@
           "type": "string",
           "default": "",
           "description": "Path to compile_commands.json or its directory. Supports ${workspaceFolder}. Empty discovers the nearest compile_commands.json or build/compile_commands.json."
+        },
+        "kernelStructGraph.queryDrivers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "description": "Absolute paths of trusted GCC-compatible compilers to query for target and system headers on the extension host. No globs. Empty disables execution. Supports ${workspaceFolder}. Queries run only in trusted workspaces; failures stop analysis."
         }
       }
     }
@@ -178,7 +187,8 @@
         "kernelStructGraph.clangPath",
         "kernelStructGraph.libclangPath",
         "kernelStructGraph.clangArgs",
-        "kernelStructGraph.compilationDatabasePath"
+        "kernelStructGraph.compilationDatabasePath",
+        "kernelStructGraph.queryDrivers"
       ]
     }
   },

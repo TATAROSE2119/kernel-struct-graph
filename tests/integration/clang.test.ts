@@ -19,6 +19,47 @@ function request(content: string): ClangRequest {
 }
 
 describe('real Python/libclang subprocess bridge', () => {
+  it('parses an ARM translation unit using queried target and toolchain headers', async () => {
+    const compiler = join(directory, 'gcc');
+    const include = join(directory, 'target headers');
+    const builtin = join(directory, 'gcc builtin');
+    await mkdir(include); await mkdir(builtin);
+    await writeFile(join(include, 'board.h'), 'struct board { char tag; void *pointer; };');
+    await writeFile(join(builtin, 'stddef.h'), '#error GCC builtin header must not reach Clang');
+    await writeFile(compiler, `#!/usr/bin/env node
+if (process.argv.includes('-print-file-name=include')) console.log(${JSON.stringify(builtin)});
+else console.error(${JSON.stringify('Target: arm-none-linux-gnueabi\n#include <...> search starts here:\n ' + builtin + '\n ' + include + '\nEnd of search list.')});
+`, { mode: 0o755 });
+    const input = request('#include <stddef.h>\n#include <board.h>\nstruct root { struct board value; size_t length; };');
+    const entry = { index: 0, file: input.filePath, directory, arguments: [compiler, '-mapcs', '-mcpu=cortex-a8', '-mabi=aapcs-linux', '-c', input.filePath] };
+    const normalized = await normalizeCompileEntry({ path: join(directory, 'compile_commands.json'), fingerprint: 'query', entries: [entry] }, entry, [], [compiler]);
+    const parser = new ClangParser(python, script);
+    try {
+      const parsed = await parser.parse({ ...input, arguments: normalized.arguments, compilation: normalized.context });
+      const board = parsed.dataset.structs.find((record) => record.name === 'board')!;
+      expect(board.sizeBits).toBe(64);
+      expect(board.fields.find((field) => field.name === 'pointer')).toMatchObject({ offsetBits: 32, sizeBits: 32 });
+      expect(parsed.dataset.structs.find((record) => record.name === 'root')!.sizeBits).toBe(96);
+      expect(parsed.dataset.compilation?.driverQuery?.status).toBe('queried');
+      expect(parsed.dataset.diagnostics?.some((item) => item.message.includes('Queried compiler'))).toBe(true);
+      await expect(parser.parse({ ...input, arguments: [...normalized.arguments, '-munknown-layout'] })).rejects.toThrow('unknown argument');
+    } finally { parser.dispose(); }
+  }, 30_000);
+
+  it.skipIf(process.platform !== 'linux')('queries the installed GCC and parses with Clang builtin headers', async () => {
+    const compiler = '/usr/bin/gcc';
+    const input = request('#include <stddef.h>\nstruct sample { char tag; size_t length; };');
+    const entry = { index: 0, file: input.filePath, directory, arguments: [compiler, '-c', input.filePath] };
+    const normalized = await normalizeCompileEntry({ path: 'db', fingerprint: 'native', entries: [entry] }, entry, [], [compiler]);
+    expect(normalized.context.driverQuery?.status).toBe('queried');
+    expect(normalized.context.driverQuery?.excludedBuiltinIncludes?.length).toBeGreaterThan(0);
+    const parser = new ClangParser(python, script);
+    try {
+      const result = await parser.parse({ ...input, arguments: normalized.arguments, compilation: normalized.context });
+      expect(result.dataset.structs[0]!.sizeBits).toBeGreaterThan(0);
+    } finally { parser.dispose(); }
+  }, 30_000);
+
   it('keeps semantic selections separate in the cache for the same unsaved source', async () => {
     const source = '/* 中文 🧩 */ struct a { int n; }; struct b { struct a child; }; void f(struct b *ptr) { (void)ptr; (void)ptr->child; }';
     const input = request(source);

@@ -361,6 +361,15 @@ def analyze(request, session=None):
     if omitted_arguments:
         diagnostics.append({'severity': 'note', 'message':
             'Omitted compiler options under record-analysis compatibility rules: ' + ', '.join(omitted_arguments)})
+    driver_query = (request.get('compilation') or {}).get('driverQuery') or {}
+    if driver_query.get('status') == 'queried':
+        diagnostics.append({'severity': 'note', 'message':
+            'Queried compiler ' + driver_query['compiler'] + ' (default target: ' + driver_query['target']
+            + '). Project target/ABI options remain in effect. Compiler-specific extensions and macros are not emulated; '
+            'use matching DWARF/BTF to verify binary layouts.'})
+    elif driver_query.get('status') == 'not-allowed':
+        diagnostics.append({'severity': 'note', 'message':
+            'Compiler defaults were not queried: this compiler is not listed in kernelStructGraph.queryDrivers.'})
     output.extend(describe_records())
 
     output.sort(key=lambda item: ((item.get("source") or {}).get("file") != file_path,

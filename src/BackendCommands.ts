@@ -40,6 +40,7 @@ export class BackendCommands {
     const index = new WorkspaceIndex(this.pool.get(runtime.python, runtime.script), join(storage.fsPath, 'kernel-index.sqlite'), {
       clangPath: runtime.clang, libclangPath: runtime.library,
       extraArguments: config.get<string[]>('clangArgs', []),
+      queryDrivers: config.get<string[]>('queryDrivers', []).map(path),
     });
     return this.lastService = { index, database: database ?? '', root };
   }
@@ -62,7 +63,8 @@ export class BackendCommands {
         cwd: root, clangPath: runtime.clang, libclangPath: runtime.library,
       });
       await this.show('Struct Parser Environment Check', { extensionHost: { platform: process.platform, architecture: process.arch, remote: vscode.env?.remoteName },
-        tools: runtime, ...report });
+        tools: runtime, queryDrivers: config.get<string[]>('queryDrivers', []),
+        scope: 'Host parser probe only. Use View Struct Map on a project source file to query its configured compiler and validate its compilation context.', ...report });
     } catch (error) { void vscode.window.showErrorMessage(`Environment check failed: ${String(error)}`); }
   }
 

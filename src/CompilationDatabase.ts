@@ -3,6 +3,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CompilationContext } from '../shared/types';
 import compilerArguments from '../parser/compiler_arguments.json';
+import { queryCompiler } from './CompilerQuery';
 
 export interface CompileEntry {
   index: number;
@@ -145,7 +146,7 @@ async function expandResponseFiles(args: string[], directory: string, dependenci
   return result;
 }
 
-export async function normalizeCompileEntry(database: CompileDatabase, entry: CompileEntry, extra: string[] = []): Promise<{ arguments: string[]; context: CompilationContext }> {
+export async function normalizeCompileEntry(database: CompileDatabase, entry: CompileEntry, extra: string[] = [], queryDrivers: string[] = []): Promise<{ arguments: string[]; context: CompilationContext }> {
   const responseFiles = new Set<string>();
   const tokens = await expandResponseFiles([...entry.arguments, ...extra], entry.directory, responseFiles);
   while (tokens.length && ['ccache', 'sccache', 'distcc'].includes(basename(tokens[0]!))) tokens.shift();
@@ -200,7 +201,8 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
     }
     args.push(arg);
   }
-  const crossTarget = compilerName.match(/^(.+)-(?:gcc|clang)(?:-\d+(?:\.\d+)*)?$/)?.[1];
+  const driverQuery = await queryCompiler(compiler, args, entry.directory, queryDrivers);
+  const crossTarget = driverQuery.target ?? compilerName.match(/^(.+)-(?:gcc|clang)(?:-\d+(?:\.\d+)*)?$/)?.[1];
   if (crossTarget && !args.some((arg) => ['--target', '-target'].includes(arg) || /^--?target=/.test(arg))) args.unshift(`--target=${crossTarget}`);
   const kernel = args.some((arg, index) => /^-D__KERNEL__(?:=|$)/.test(arg) || (arg === '-D' && /^__KERNEL__(?:=|$)/.test(args[index + 1] ?? '')));
   if (kernel && !args.some((arg) => ['--target', '-target'].includes(arg) || /^--?target=/.test(arg))) {
@@ -214,8 +216,12 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
   }
   if (!args.some((arg) => arg === '-x' || /^-x(?:c|cpp-output)/.test(arg))) args.unshift('-x', 'c');
   if (!args.some((arg) => arg === '-std' || arg.startsWith('-std='))) args.push('-std=gnu11');
+  // The queried driver supplies the system search path. Avoid silently adding
+  // Clang's host system directories, but retain its intrinsic/resource headers.
+  if (driverQuery.status === 'queried' && !driverQuery.arguments?.includes('-nostdinc')) args.push('-nostdlibinc');
+  for (const include of driverQuery.systemIncludes ?? []) args.push('-isystem', include);
   args.push('-fsyntax-only');
   return { arguments: args, context: { mode: 'database', database: database.path, databaseFingerprint: database.fingerprint,
-    directory: entry.directory, translationUnit: entry.file, compiler, output: entry.output,
+    directory: entry.directory, translationUnit: entry.file, compiler, driverQuery, output: entry.output,
     removedArguments: removed, responseFiles: [...responseFiles] } };
 }

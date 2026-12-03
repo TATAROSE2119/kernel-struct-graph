@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.6 — Query GCC toolchain defaults
+
+- Add `kernelStructGraph.queryDrivers`: an explicit list of absolute, trusted
+  compiler paths on the extension host. Query target and system headers using
+  the selected command's sysroot, CPU, ABI, multilib and include restrictions.
+- Apply queried defaults to both source analysis and workspace indexing. Keep
+  explicit targets, macros and layout flags; use Clang builtin headers and the
+  queried system search path without adding host system directories.
+- Bound and cache probes by compiler identity and context. Record query evidence
+  and effective arguments, and stop on failed permitted queries or unknown
+  parsing options. No compiler is executed by this feature until configured.
+- Add subprocess and real libclang regression tests for trusted paths, query
+  failures, caching, ARM pointer layouts, system headers and `-nostdinc`.
+
 ## 0.11.5 — ARM GCC argument compatibility
 
 - Fix ARM GCC kernel and driver parsing with `-mno-sched-prolog`, `-fno-ipa-sra`

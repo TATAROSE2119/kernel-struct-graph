@@ -113,7 +113,7 @@ export class CFileAnalyzer {
           })), { placeHolder: 'Select the C file you are reading; parsing will verify that it includes the target header', matchOnDescription: true, matchOnDetail: true }))?.entry;
         }
         if (!selected) return;
-        const normalized = await normalizeCompileEntry(database, selected, extra);
+        const normalized = await normalizeCompileEntry(database, selected, extra, config.get<string[]>('queryDrivers', []).map(executable));
         args = normalized.arguments;
         cwd = selected.directory;
         translationUnit = selected.file;
@@ -132,6 +132,7 @@ export class CFileAnalyzer {
         const source = await vscode.workspace.openTextDocument(vscode.Uri.file(translationUnit));
         request.unsavedFiles.push({ filePath: translationUnit, content: source.getText() });
       }
+      this.output.appendLine(`Parsing context: ${JSON.stringify(compilation)}\nRequested arguments: ${JSON.stringify(args)}`);
       const parsed = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Analyzing C structures with Clang', cancellable: true,
       }, async (_, cancellation) => {

@@ -125,3 +125,36 @@ python3 scripts/clang-tools/gen_compile_commands.py -o compile_commands.json
 
 项目代码采用 [MIT 许可证](LICENSE)。内置依赖保留各自许可证，详见 [第三方声明](THIRD_PARTY_NOTICES.md)，
 其中包括 libclang 的 Apache 2.0 with LLVM Exceptions 许可证。
+
+## 查询 GCC 交叉工具链
+
+在扩展宿主的 VS Code **用户 / 远程设置（JSON）**中，显式配置编译数据库使用的编译器：
+
+```json
+{
+  "kernelStructGraph.queryDrivers": [
+    "/opt/toolchain/bin/arm-none-linux-gnueabi-gcc"
+  ]
+}
+```
+
+该机器级设置只接受绝对路径，不支持通配符，默认为空，且需要信任工作区。
+Remote SSH 场景使用远程机器上的路径。配置后，对项目 C/H 文件执行 **View Struct Map**
+或 **Build Workspace Struct Index**。环境检查命令仍然只检查宿主解析器，不选择项目编译命令。
+
+插件查询被允许的编译器，提取默认目标架构和系统头文件目录。查询保留 sysroot、CPU、ABI、
+浮点、字节序和 multilib 选项；用户显式指定的目标架构优先。`-nostdinc` 继续生效。
+查询出的系统路径替代 Clang 默认系统路径，隐式 GCC 内置头文件改用 Clang 资源头文件。
+项目显式指定的头文件路径和宏保持不变；插件不会改写显式 GCC 内置头文件路径，也不会导入
+全部 GCC 预定义宏。如果这些头文件依赖 GCC 内建函数，需要提供 Clang 兼容的解析上下文。
+
+查询遇到 `-B`、specs 文件或 GCC-toolchain 覆盖选项会明确报错，避免查询错误的搜索配置或执行替换子工具。
+查询不使用 shell，每次调用限制为 5 秒并限制输出大小。缓存最多保留 1 分钟，按编译器身份、
+工作目录、查询参数和环境区分。被允许的编译器查询失败会中止分析；不在列表中的编译器不会
+被执行，仍按已有的编译命令规则解析。**Kernel Struct Graph** 输出面板记录查询结果和待解析
+参数，源码解析失败时也能查看；成功结果另包含 libclang 实际使用的参数。
+
+这不能保证任意 GCC/Clang 行为完全等价。编译器扩展、隐式宏差异和 GCC 插件仍可能造成不兼容；
+未知参数继续报错。可使用 **Verify Layout with DWARF or BTF** 和 `pahole` 对照同一配置的构建
+产物；产物需保留类型信息，目前校验类型大小、能明确识别的成员偏移和大小，不校验对齐或
+无法可靠读取的位域。

@@ -92,6 +92,15 @@ export interface KernelAnalysis {
   limitations: string[];
 }
 
+export interface DriverQuery {
+  status: 'disabled' | 'not-allowed' | 'queried';
+  compiler?: string;
+  target?: string;
+  arguments?: string[];
+  systemIncludes?: string[];
+  excludedBuiltinIncludes?: string[];
+}
+
 export interface CompilationContext {
   mode: 'database' | 'manual';
   directory: string;
@@ -99,6 +108,7 @@ export interface CompilationContext {
   database?: string;
   databaseFingerprint?: string;
   compiler?: string;
+  driverQuery?: DriverQuery;
   output?: string;
   removedArguments: string[];
   responseFiles?: string[];

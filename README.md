@@ -169,3 +169,48 @@ local tests, and [the changelog](CHANGELOG.md) for release notes.
 Project code is licensed under [MIT](LICENSE). Bundled dependencies retain their
 licenses; see [third-party notices](THIRD_PARTY_NOTICES.md), including libclang's
 Apache 2.0 license with LLVM Exceptions.
+
+## Querying a GCC cross-toolchain
+
+In VS Code **User / Remote Settings (JSON)** on the extension host, explicitly
+allow the compiler used by your compilation database:
+
+```json
+{
+  "kernelStructGraph.queryDrivers": [
+    "/opt/toolchain/bin/arm-none-linux-gnueabi-gcc"
+  ]
+}
+```
+
+This machine setting accepts absolute paths, not globs. It defaults to an empty
+list and requires a trusted workspace. With Remote SSH, the executable must be
+on the remote machine. Then open a project C/H file and run **View Struct Map**
+or **Build Workspace Struct Index**. The parser environment check remains a host
+probe; it does not select a project's compile command.
+
+The extension queries the permitted compiler for its default target and system
+include paths, preserving sysroot, CPU, ABI, floating-point, endian and multilib
+probe settings. Explicit target arguments take precedence. `-nostdinc` remains
+in effect. Implicit GCC builtin headers are excluded in favor of Clang resource
+headers; queried system paths replace Clang's default system search paths.
+Explicit project include paths and macros remain unchanged. This does not
+rewrite explicitly supplied GCC builtin include paths or import GCC's predefined
+macros. Use a Clang-compatible context if those headers require GCC intrinsics.
+
+Queries reject `-B`, specs files and GCC-toolchain overrides rather than silently
+querying a different search configuration or executing replacement subtools.
+Queries use no shell, have a five-second timeout per invocation and a bounded
+output size. Results are cached for up to one minute, keyed by executable
+identity, command directory, probe flags and environment. A failed permitted
+query stops analysis; a compiler outside the list is not executed and continues
+with the existing compile-command interpretation. The **Kernel Struct Graph**
+Output channel records the query result and requested arguments, including when
+source parsing fails. Successful datasets also contain the effective arguments.
+
+This improves compatibility, not proof of GCC/Clang equivalence. Compiler-specific
+extensions, implicit macro differences and GCC plugins can still prevent matching
+analysis. Unknown options remain errors. **Verify Layout with DWARF or BTF** can
+compare against a matching build artifact using `pahole`; it requires retained
+type information and currently checks type size and unambiguous member offsets
+and sizes, not alignment or ambiguous/bitfield layouts.
