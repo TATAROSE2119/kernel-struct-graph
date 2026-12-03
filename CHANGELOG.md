@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.5 — ARM GCC argument compatibility
+
+- Fix ARM GCC kernel and driver parsing with `-mno-sched-prolog`, `-fno-ipa-sra`
+  and `-mno-thumb-interwork`. Share reviewed parameter rules between compilation
+  databases and manual parser requests, and record omitted code-generation flags.
+- Probe optional flags against the loaded libclang using the selected target,
+  CPU, ABI and language settings; cache capabilities separately for each context.
+  Preserve option operands, preprocessing and layout flags, and keep unreviewed
+  unknown options fatal.
+- Extend real parser-service regression coverage for GCC argument arrays,
+  command strings and response files, including ARM ABI alignment, packed
+  layouts, semantic selection and member access analysis.
+
 ## 0.11.4 — Legacy ARM GCC compiler option compatibility
 
 - Fix [#1](https://github.com/TATAROSE2119/kernel-struct-graph/issues/1): omit

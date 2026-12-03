@@ -11,6 +11,7 @@
 !media/*.svg
 !media/*.png
 !parser/*.py
+!parser/compiler_arguments.json
 !parser/requirements.txt
 !examples/*.c
 !examples/compile_database/**

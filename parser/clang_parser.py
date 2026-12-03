@@ -119,7 +119,7 @@ def analyze(request, session=None):
         if str(Path(translation_unit).resolve()) == file_path:
             unsaved[translation_unit] = request["content"]
     try:
-        arguments, unsupported_arguments = session.compatible_arguments(arguments)
+        arguments, omitted_arguments = session.compatible_arguments(arguments)
         declaration_entry = session.translation_unit(translation_unit, arguments, unsaved, c.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES)
         tu = declaration_entry['tu']
     except c.TranslationUnitLoadError as error:
@@ -358,9 +358,9 @@ def analyze(request, session=None):
             diagnostics = checked_diagnostics(c, semantic_tu)
         from kernel_analysis import analyze_kernel
         analysis = analyze_kernel(c, semantic_tu, [file_path, canonical_path(translation_unit)], add_record, record_id, location)
-    if unsupported_arguments:
+    if omitted_arguments:
         diagnostics.append({'severity': 'note', 'message':
-            'Ignored compiler options unsupported by the loaded libclang: ' + ', '.join(unsupported_arguments)})
+            'Omitted compiler options under record-analysis compatibility rules: ' + ', '.join(omitted_arguments)})
     output.extend(describe_records())
 
     output.sort(key=lambda item: ((item.get("source") or {}).get("file") != file_path,
@@ -388,7 +388,7 @@ def analyze(request, session=None):
         dependencies.append({"file": file, "mtimeNs": str(stat.st_mtime_ns), "size": str(stat.st_size)})
     compilation = dict(request.get("compilation") or {"mode": "manual", "directory": os.getcwd(),
                                                     "translationUnit": translation_unit, "removedArguments": []})
-    compilation['removedArguments'] = [*compilation.get('removedArguments', []), *unsupported_arguments]
+    compilation['removedArguments'] = [*compilation.get('removedArguments', []), *omitted_arguments]
     compilation["configHeaders"] = [{"file": path, "sha256": hashlib.sha256(
         unsaved[path].encode() if path in unsaved else Path(path).read_bytes()).hexdigest()}
         for path in sorted(paths) if path.endswith("/include/generated/autoconf.h")]

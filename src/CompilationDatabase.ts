@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CompilationContext } from '../shared/types';
+import compilerArguments from '../parser/compiler_arguments.json';
 
 export interface CompileEntry {
   index: number;
@@ -122,18 +123,12 @@ export class CompilationDatabaseReader {
   }
 }
 
-const valuedFlags = new Set(['-I', '-D', '-U', '-isystem', '-iquote', '-idirafter', '-include', '-imacros',
-  '-include-pch', '-isysroot', '--sysroot', '-target', '--target', '-resource-dir', '-x', '-std', '-B',
-  '--gcc-toolchain', '-gcc-toolchain', '-iprefix', '-iwithprefix', '-iwithprefixbefore', '-isystem-after',
-  '-arch', '-F', '-iframework', '-iframeworkwithsysroot', '-Xclang', '-Xpreprocessor']);
+const valuedFlags = new Set(compilerArguments.valueArguments);
 const outputFlags = new Set(['-o', '-MF', '-MT', '-MQ', '-MJ', '-serialize-diagnostics', '--serialize-diagnostics']);
 const actionFlags = new Set(['-c', '-S', '-E', '-M', '-MM', '-MD', '-MMD', '-MP', '-MG', '-fsyntax-only']);
-const gccCodegenFlags = new Set(['-fconserve-stack', '-fno-var-tracking-assignments', '-fno-allow-store-data-races',
-  '-fno-inline-functions-called-once', '-femit-struct-debug-baseonly', '-mindirect-branch-register',
-  '-mindirect-branch-cs-prefix', '-mrecord-mcount',
-  // Legacy ARM APCS frame switches affect function prologues, not record layout.
-  // Keep ABI, CPU, floating-point, endianness and structure-layout flags intact.
-  '-mapcs', '-mapcs-frame', '-mno-apcs-frame']);
+// Shared with the worker so database and manual contexts use the same rules.
+// Only verified code-generation options belong here; preserve ABI and layout.
+const gccCodegenFlags = new Set(compilerArguments.codegenOnly);
 
 async function expandResponseFiles(args: string[], directory: string, dependencies: Set<string>, stack: string[] = []): Promise<string[]> {
   const result: string[] = [];

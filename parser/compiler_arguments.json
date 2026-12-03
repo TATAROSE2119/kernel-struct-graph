@@ -1,0 +1,20 @@
+{
+  "valueArguments": [
+    "-I", "-D", "-U", "-isystem", "-iquote", "-idirafter", "-include", "-imacros",
+    "-include-pch", "-isysroot", "--sysroot", "-target", "--target", "-resource-dir",
+    "-x", "-std", "-B", "--gcc-toolchain", "-gcc-toolchain", "-iprefix",
+    "-iwithprefix", "-iwithprefixbefore", "-isystem-after", "-arch", "-F",
+    "-iframework", "-iframeworkwithsysroot", "-Xclang", "-Xpreprocessor"
+  ],
+  "codegenOnly": [
+    "-fconserve-stack", "-fno-var-tracking-assignments", "-fno-allow-store-data-races",
+    "-fno-inline-functions-called-once", "-femit-struct-debug-baseonly",
+    "-mindirect-branch-register", "-mindirect-branch-cs-prefix", "-mrecord-mcount",
+    "-mapcs", "-mapcs-frame", "-mno-apcs-frame",
+    "-mno-sched-prolog", "-fno-ipa-sra", "-mno-thumb-interwork"
+  ],
+  "probeWhenOptional": [
+    "-fexperimental-late-parse-attributes", "-fno-experimental-late-parse-attributes",
+    "-Wno-default-const-init-unsafe", "-Wno-unterminated-string-initialization"
+  ]
+}

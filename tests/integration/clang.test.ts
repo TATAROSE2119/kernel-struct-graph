@@ -109,6 +109,7 @@ describe('real Python/libclang subprocess bridge', () => {
     const input = request(source);
     const databaseFile = join(directory, 'compile_commands.json');
     const compiler = '/opt/arm-2009q3/bin/arm-none-linux-gnueabi-gcc';
+    const codegenFlags = [frameFlag, '-mno-sched-prolog', '-fno-ipa-sra', '-mno-thumb-interwork'];
     const quote = (tokens: string[]) => tokens.map((token) => `'${token.replaceAll("'", "'\\''")}'`).join(' ');
     const parser = new ClangParser(python, script);
     const ids = new Set<string>();
@@ -119,7 +120,7 @@ describe('real Python/libclang subprocess bridge', () => {
         { abi: 'aapcs-linux', packed: true, size: 136, align: 8, offsets: [0, 8, 72, 104, 112] },
       ]) {
         const flags = ['-D__KERNEL__', '-mcpu=cortex-a8', `-mabi=${layout.abi}`, '-mfloat-abi=soft', '-mlittle-endian',
-          '-fshort-enums', '-I', 'include dir', '-include', 'config.h', frameFlag, ...(layout.packed ? ['-fpack-struct=1'] : [])];
+          '-fshort-enums', '-I', 'include dir', '-include', 'config.h', ...codegenFlags, ...(layout.packed ? ['-fpack-struct=1'] : [])];
         await writeFile(join(directory, 'flags.rsp'), quote(flags));
         const args = ['ccache', compiler, ...(format === 'response file' ? ['@flags.rsp'] : flags),
           '-c', 'source with spaces.c', '-o', 'source.o'];
@@ -139,8 +140,10 @@ describe('real Python/libclang subprocess bridge', () => {
         expect(record.fields.map((field) => field.sizeBits)).toEqual([8, 64, 32, 8, 24]);
         expect(result.selection?.status).toBe('resolved');
         expect(result.dataset.analysis?.accesses.some((access) => access.member === 'next')).toBe(true);
-        expect(result.dataset.compilation?.removedArguments).toContain(frameFlag);
-        expect(result.dataset.compileArgs).not.toContain(frameFlag);
+        for (const flag of codegenFlags) {
+          expect(result.dataset.compilation?.removedArguments).toContain(flag);
+          expect(result.dataset.compileArgs).not.toContain(flag);
+        }
         ids.add(result.dataset.id);
       }
       expect(ids.size).toBe(3);

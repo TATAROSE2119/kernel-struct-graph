@@ -115,18 +115,23 @@ determines the kernel target ABI. If it cannot be determined, set a suitable
 `--target` in `kernelStructGraph.clangArgs`. The extension does not silently use
 the host Mac ABI for a Linux kernel request.
 
-For ARM GCC compilation databases, normalization omits the legacy stack-frame
-generation options `-mapcs`, `-mapcs-frame` and `-mno-apcs-frame`, which libclang
-does not accept, and records them in the compilation context's removed options.
-CPU, ABI, floating-point, endianness and structure-layout options are preserved.
+The database reader and parser share reviewed compiler-argument rules. They omit
+GCC code-generation options such as `-mapcs`, `-mapcs-frame`, `-mno-apcs-frame`,
+`-mno-sched-prolog`, `-fno-ipa-sra` and `-mno-thumb-interwork`, and record them in
+the compilation context's removed options. This also applies to manual parsing
+arguments. CPU, ABI, floating-point, endianness, preprocessing and structure-layout
+options are preserved. Unknown options are not automatically discarded.
 
 Compilation databases may come from a newer Clang than the bundled libclang 18.
-The parser checks the loaded library and, when unsupported, omits
+The parser checks the loaded library in the selected target and language context
+and, when unsupported, omits
 `-fexperimental-late-parse-attributes` (and its negative form),
 `-Wno-default-const-init-unsafe`, and `-Wno-unterminated-string-initialization`.
 Omitted options appear in the compilation context and diagnostics; other unknown
 options still produce errors. `kernelStructGraph.clangPath` locates builtin headers
-and does not change the libclang library used for parsing.
+and does not change the libclang library used for parsing. Adding a filter rule
+requires checking its effect on analysis; capability detection alone cannot
+establish that an option is safe to omit.
 
 ## Analysis and layout boundaries
 

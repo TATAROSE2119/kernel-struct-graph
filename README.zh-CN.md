@@ -85,15 +85,18 @@ python3 scripts/clang-tools/gen_compile_commands.py -o compile_commands.json
 无法确定目标时，请在 `kernelStructGraph.clangArgs` 中设置合适的 `--target`。
 插件不会在分析 Linux 内核时默默套用宿主 Mac 的 ABI。
 
-对于 ARM GCC 编译数据库，参数规范化会移除 libclang 不接受的旧版栈帧生成选项
-`-mapcs`、`-mapcs-frame` 和 `-mno-apcs-frame`，并在编译上下文的已移除参数中记录。
-CPU、ABI、浮点、字节序和结构体布局选项会继续保留。
+编译数据库读取器和解析器使用统一的、经过确认的参数规则，移除 GCC 代码生成选项，
+例如 `-mapcs`、`-mapcs-frame`、`-mno-apcs-frame`、`-mno-sched-prolog`、
+`-fno-ipa-sra` 和 `-mno-thumb-interwork`，并在编译上下文的已移除参数中记录。
+手动解析参数也适用这些规则。CPU、ABI、浮点、字节序、预处理和结构体布局选项继续保留，
+其他未知选项不会被自动丢弃。
 
-编译数据库可能由比内置 libclang 18 更新的 Clang 生成。插件会检测实际加载的库，
+编译数据库可能由比内置 libclang 18 更新的 Clang 生成。插件会在所选目标和语言上下文中检测实际加载的库，
 按需移除其不支持的 `-fexperimental-late-parse-attributes`（及否定形式）、
 `-Wno-default-const-init-unsafe` 和 `-Wno-unterminated-string-initialization`，
 并在编译上下文的已移除参数及诊断中记录。其他未知选项仍会报错。
 `kernelStructGraph.clangPath` 用于查找内置头文件；更改此设置不会更换实际解析用的 libclang。
+新增过滤规则需要确认其对分析结果的影响；检测出参数不受支持，并不代表可以安全移除。
 
 ## 分析与布局的边界
 

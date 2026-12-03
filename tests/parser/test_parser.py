@@ -164,6 +164,54 @@ class ClangParserTests(unittest.TestCase):
         self.assertEqual(session.compatible_arguments(arguments), (arguments, []))
         session.index.parse.assert_called_once()
 
+    def test_manual_arm_gcc_options_preserve_layout_and_are_recorded(self):
+        source = 'struct root { char tag; double value; void *pointer; int values[COUNT]; };'
+        codegen = ['-mno-sched-prolog', '-fno-ipa-sra', '-mno-thumb-interwork']
+        optional = ['-fexperimental-late-parse-attributes']
+        for abi, endian, packing in [('aapcs-linux', '-mlittle-endian', []),
+                                      ('apcs-gnu', '-mbig-endian', []),
+                                      ('aapcs-linux', '-mlittle-endian', ['-fpack-struct=1'])]:
+            with self.subTest(abi=abi, endian=endian, packing=packing):
+                layout = ['--target=arm-linux-gnueabihf', '-mcpu=cortex-a7', '-mabi=' + abi,
+                          '-msoft-float', endian, '-DCOUNT=3', *packing]
+                baseline = self.parse(source, layout)['dataset']
+                adapted = self.parse(source, [*layout, *codegen, *optional])['dataset']
+                self.assertEqual(adapted['structs'], baseline['structs'])
+                self.assertEqual(adapted['compilation']['removedArguments'], [*codegen, *optional])
+                self.assertTrue(all(arg in adapted['compileArgs'] for arg in layout))
+                self.assertFalse(any(arg in adapted['compileArgs'] for arg in codegen))
+                self.assertEqual(self.records({'dataset': adapted})['root']['fields'][2]['sizeBits'], 32)
+
+    def test_argument_probe_uses_target_context_and_does_not_reuse_another_targets_capabilities(self):
+        session = AnalysisSession()
+        session.index = Mock()
+        option = '-fexperimental-late-parse-attributes'
+        unsupported = Mock(spelling="unknown argument: '" + option + "'")
+        unsupported.location.file = None
+        session.index.parse.side_effect = lambda file, args, **kwargs: Mock(
+            diagnostics=[unsupported] if '--target=arm-linux-gnueabihf' in args else [])
+        for target, removed in [('arm-linux-gnueabihf', [option]), ('aarch64-linux-gnu', []),
+                                ('arm-linux-gnueabihf', [option])]:
+            args = ['-x', 'c', '--target=' + target, '-std=gnu89', '-include', 'project.h',
+                    '-D', '-march=macro-value', option]
+            effective, omitted = session.compatible_arguments(args)
+            self.assertEqual(omitted, removed)
+            self.assertEqual(option in effective, not bool(removed))
+        self.assertEqual(session.index.parse.call_count, 2)
+        first_args = session.index.parse.call_args_list[0].kwargs['args']
+        self.assertIn('--target=arm-linux-gnueabihf', first_args)
+        self.assertIn('-std=gnu89', first_args)
+        self.assertNotIn('project.h', first_args)
+        self.assertNotIn('-march=macro-value', first_args)
+
+    def test_argument_compatibility_preserves_operands_that_look_like_options(self):
+        session = AnalysisSession()
+        session.index = Mock()
+        args = ['-D', '-fno-ipa-sra', '-include', '-mno-sched-prolog',
+                '-U', '-fexperimental-late-parse-attributes']
+        self.assertEqual(session.compatible_arguments(args), (args, []))
+        session.index.parse.assert_not_called()
+
     def test_compatibility_does_not_hide_other_unknown_options_or_source_errors(self):
         with self.assertRaisesRegex(ParseError, 'unknown argument'):
             self.parse('struct root { int value; };', ['-funknown-abi-option'])

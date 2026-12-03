@@ -76,6 +76,15 @@ describe('compilation database', () => {
     expect(result.arguments.filter((arg) => arg === 'source.c')).toHaveLength(1);
   });
 
+  it('removes reviewed ARM GCC codegen options without swallowing option values or unknown layout flags', async () => {
+    const codegen = ['-mno-sched-prolog', '-fno-ipa-sra', '-mno-thumb-interwork'];
+    const keep = ['-mcpu=cortex-a7', '-mabi=aapcs-linux', '-msoft-float', '-mbig-endian',
+      '-fpack-struct=1', '-fshort-enums', '-munknown-layout', '-D', '-fno-ipa-sra', '-include', '-mno-sched-prolog'];
+    const result = await normalizeCompileEntry(database(), entry(['arm-linux-gnueabihf-gcc', ...codegen, ...keep, '-c', 'source.c']));
+    expect(result.arguments).toEqual(['-x', 'c', '--target=arm-linux-gnueabihf', ...keep, '-std=gnu11', '-fsyntax-only']);
+    expect(result.context.removedArguments).toEqual([...codegen, '-c', 'source.c']);
+  });
+
   it('expands response files in the build directory and tracks them', async () => {
     await writeFile(join(root, 'flags.rsp'), '-I"include dir" -DCOUNT=4 @more.rsp');
     await writeFile(join(root, 'more.rsp'), '-fpack-struct=1');

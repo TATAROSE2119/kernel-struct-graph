@@ -7,12 +7,29 @@ from pathlib import Path
 import re
 
 
-# Newer Clang options that can be omitted for record-layout analysis. Never
-# discard arbitrary unknown options: they may affect the target ABI or layout.
-OPTIONAL_COMPILER_ARGUMENTS = {
-    '-fexperimental-late-parse-attributes', '-fno-experimental-late-parse-attributes',
-    '-Wno-default-const-init-unsafe', '-Wno-unterminated-string-initialization',
-}
+# The database reader and worker share reviewed rules. Never discard arbitrary
+# unknown options: they may affect preprocessing, the target ABI or layout.
+ARGUMENT_POLICY = json.loads(Path(__file__).with_name('compiler_arguments.json').read_text())
+CODEGEN_COMPILER_ARGUMENTS = frozenset(ARGUMENT_POLICY['codegenOnly'])
+OPTIONAL_COMPILER_ARGUMENTS = frozenset(ARGUMENT_POLICY['probeWhenOptional'])
+VALUE_ARGUMENTS = frozenset(ARGUMENT_POLICY['valueArguments'])
+PROBE_VALUE_ARGUMENTS = frozenset(['-target', '--target', '-arch', '-isysroot', '--sysroot', '-resource-dir', '-x', '-std'])
+
+
+def argument_probe_context(arguments):
+    """Keep target/language settings without parsing project headers twice."""
+    context = []
+    tokens = iter(arguments)
+    for arg in tokens:
+        if arg in VALUE_ARGUMENTS:
+            value = next(tokens, None)
+            if arg in PROBE_VALUE_ARGUMENTS:
+                context.append(arg)
+                if value is not None:
+                    context.append(value)
+        elif arg.startswith(('-m', '--target=', '-target=', '-resource-dir=', '--sysroot=', '-isysroot=', '-std=')):
+            context.append(arg)
+    return tuple(context)
 
 
 def stamp(path):
@@ -59,22 +76,35 @@ class AnalysisSession:
         self.library = library
 
     def compatible_arguments(self, arguments):
-        pending = list(dict.fromkeys(arg for arg in arguments
-            if arg in OPTIONAL_COMPILER_ARGUMENTS and arg not in self.argument_support))
+        # Consume option operands before classifying tokens: a macro/include
+        # value that happens to look like a compiler option must stay intact.
+        removable = set()
+        tokens = iter(enumerate(arguments))
+        for index, arg in tokens:
+            if arg in VALUE_ARGUMENTS:
+                next(tokens, None)
+            elif arg in CODEGEN_COMPILER_ARGUMENTS or arg in OPTIONAL_COMPILER_ARGUMENTS:
+                removable.add(index)
+        context = argument_probe_context([arg for index, arg in enumerate(arguments)
+                                          if index not in removable or arg not in CODEGEN_COMPILER_ARGUMENTS])
+        pending = list(dict.fromkeys(arg for index, arg in enumerate(arguments)
+            if index in removable and arg in OPTIONAL_COMPILER_ARGUMENTS and (context, arg) not in self.argument_support))
         if pending:
             # Probe the loaded library, not the driver used to find builtin
             # headers. They can be different versions, especially on macOS.
             file = os.path.join(os.getcwd(), '__ksg_argument_probe__.c')
-            probe = self.index.parse(file, args=['-x', 'c', '-fsyntax-only', *pending],
+            probe = self.index.parse(file, args=['-x', 'c', '-fsyntax-only', *context, *pending],
                                      unsaved_files=[(file, '')])
             unsupported = set()
             for diagnostic in probe.diagnostics:
                 match = re.match(r"(?:unknown argument:|unknown warning option) '([^']+)'", diagnostic.spelling)
                 if match and not diagnostic.location.file:
                     unsupported.add(match.group(1))
-            self.argument_support.update((arg, arg not in unsupported) for arg in pending)
-        removed = [arg for arg in arguments if self.argument_support.get(arg) is False]
-        return [arg for arg in arguments if self.argument_support.get(arg) is not False], removed
+            self.argument_support.update(((context, arg), arg not in unsupported) for arg in pending)
+        removed_indices = {index for index in removable if arguments[index] in CODEGEN_COMPILER_ARGUMENTS
+                           or self.argument_support.get((context, arguments[index])) is False}
+        removed = [arg for index, arg in enumerate(arguments) if index in removed_indices]
+        return [arg for index, arg in enumerate(arguments) if index not in removed_indices], removed
 
     def translation_unit(self, file, arguments, unsaved, options=0):
         key = hashlib.sha256(json.dumps([os.getcwd(), file, arguments, options,
