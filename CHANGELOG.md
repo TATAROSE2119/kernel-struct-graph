@@ -2,6 +2,8 @@
 
 ## 0.11.7 — Filter unsupported options on request
 
+- Run Apple Silicon native validation on the supported macOS 26 ARM64 runner.
+
 - Offer **Filter and Retry** for standalone unknown compiler options. Save exact
   user-approved filters per workspace folder, preserve the original source and
   cursor during retries, apply filters to subsequent parsing/indexing, and record

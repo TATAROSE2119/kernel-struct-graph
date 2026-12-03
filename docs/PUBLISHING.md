@@ -34,6 +34,11 @@ The **Validate and publish preview** workflow validates every main-branch push.
 Publishing is enabled only for a main-branch commit whose message starts with
 `Release `, or an explicit **Run workflow** invocation on the chosen revision.
 
+Ordinary runs remain serialized. A release commit with `[replace-queued]` in its
+message cancels the previous run for that branch. Use this only to replace a
+stalled validation run before uploads start. Apple Silicon validation uses the
+supported macOS 26 ARM64 runner; Intel validation continues on macOS 15.
+
 Every platform must first pass unit/parser tests, packaging, the real packaged
 worker, a real VS Code Extension Host check, and Webview regression tests.
 The publishing job rechecks archive identity, pre-release markers, licenses and
