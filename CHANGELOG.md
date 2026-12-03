@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.3 — Inline embedded records
+
+- Expand embedded structs, unions and record-array templates inside their parent;
+  reserve arrows and external type cards for pointer targets.
+- Save expansion, view, filter and page state independently for each member path,
+  retain hidden branch state, and migrate previous shared-type graph state.
+- Separate one-level embedded expansion from pointer expansion; reuse shared
+  pointer target cards and bound circular references.
+- Show local and outer-type offsets without changing parent size or padding,
+  preserve overlapping unions and unknown flexible-array storage, and support
+  source navigation from inline fields and layout rows.
+- Update pointer handles and avoid overlapping cards after inline growth; include
+  member paths in focus navigation, reading history, image export and copying.
+- Keep the canvas and SVG/PNG renderer on the same visible member projection.
+
 ## 0.11.2 — Newer kernel compiler option compatibility
 
 - Adapt newer kernel compiler options to the loaded libclang: omit unsupported

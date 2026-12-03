@@ -15,8 +15,8 @@ the selected architecture, generated headers and kernel configuration.
 
 ## Features
 
-- Expand embedded structures and pointer member types, including shared and
-  cyclic relationships, and jump to their source definitions.
+- Expand embedded structures inside their parent and follow pointer types with
+  arrows. Shared pointer targets and cycles reuse type cards.
 - Filter members by name and kind: structures, pointers, callbacks, values,
   arrays, bitfields and unions.
 - Inspect Clang-derived sizes, alignment, bit offsets and padding.
@@ -43,11 +43,26 @@ labels are in English. This README is also available in [Simplified Chinese](REA
    Python, native library, Clang headers and a small parsing probe.
 4. Open a `.c` or `.h` file. Place the cursor on a structure type, variable or
    member expression, then right-click **View Struct Map**.
-5. Click a member's **+** to expand its target type. Switch between **Fields** and
+5. Use **▸ / ▾** to expand or fold embedded members inside their parent. Use a
+   pointer member's **→** button to show its target type. Switch between **Fields** and
    **Memory Layout**. Use **Export Image** to save an image or **Copy Image** to copy it.
 
 **Open Demo Graph** provides a clearly labeled, simplified sample without local
 parsing dependencies. Local source parsing requires a trusted workspace.
+
+Embedded members have independent view, filter and page state for each member
+path, even when their types match. **Filter members** opens their compact filter
+controls. Folding a member, filtering it out or moving it off the current page
+hides its subtree and internal pointer links while preserving its state for
+reopening. A pointer target stays visible while another visible link reaches it.
+**Expand embedded** opens one level; **Expand pointers** follows the matching
+pointer members without recursively opening further links.
+
+In **Memory Layout**, inline members show local offsets and offsets within the
+outer type. Arrays display one record-element template; flexible array counts
+and storage remain unknown. Unions retain overlapping offsets. Expansion does
+not change a parent's size or padding. Reading history, SVG/PNG export and image
+copy preserve the same visible member tree and pointer links.
 
 ## Platform packages
 

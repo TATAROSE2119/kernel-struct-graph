@@ -1,43 +1,59 @@
+import { Fragment, type ReactNode } from 'react';
 import { Handle, Position } from '@xyflow/react';
-import { computeMemoryLayout, formatBits, type LayoutSegment } from '../../../shared/layout';
-import type { StructInfo } from '../../../shared/types';
+import { computeMemoryLayout, formatBits } from '../../../shared/layout';
+import { embeddedOccurrenceId, fieldHandleId, fieldRelationKind, occurrenceDomId, type RecordProjection } from '../graph/model';
 
 interface Props {
-  struct: StructInfo;
-  expanded: string[];
+  record: RecordProjection;
+  canExpand: (fieldId: string) => boolean;
   onToggle: (fieldId: string) => void;
-  segments?: LayoutSegment[];
+  onSource: (fieldId: string) => void;
+  renderEmbedded: (record: RecordProjection) => ReactNode;
 }
 
-export function MemoryLayout({ struct, expanded, onToggle, segments }: Props) {
+export function MemoryLayout({ record, canExpand, onToggle, onSource, renderEmbedded }: Props) {
+  const { struct, expanded } = record;
   const layout = computeMemoryLayout(struct);
-  if (!layout.complete) return <div className="layout-unknown">Layout unknown: complete size or offset information is missing.<br />Use the Fields view to expand related types.</div>;
-  return (
-    <div className="memory-layout">
-      {struct.recordKind !== 'union' && struct.sizeBits! > 0 && <figure className="memory-strip-figure">
-        <figcaption><span>Storage range</span><code>0 → {formatBits(struct.sizeBits)}</code></figcaption>
-        <div className="memory-strip" aria-label="Memory layout scaled by field size">
-          {layout.segments.map((segment) => <span key={segment.id}
-            className={segment.kind === 'padding' ? 'strip-padding' : `strip-${segment.field!.kind}`}
-            title={`${segment.field?.name ?? 'Padding'} · offset ${formatBits(segment.offsetBits)} · size ${formatBits(segment.sizeBits)}`}
-            style={{ left: `${100 * segment.offsetBits / struct.sizeBits!}%`, width: `${100 * segment.sizeBits / struct.sizeBits!}%` }} />)}
-        </div>
-      </figure>}
-      <div className="layout-columns"><span>OFFSET</span><span>MEMBER</span><span>SIZE</span></div>
-      {(segments ?? layout.segments).map((segment) => (
-        <div key={segment.id} className={`layout-row ${segment.kind === 'padding' ? 'is-padding' : `kind-${segment.field!.kind}`}`}>
+  if (!layout.complete) return <div className="layout-unknown">Layout unknown: complete size or offset information is missing.</div>;
+  const nested = record.fieldPath.length > 0;
+  return <div className={`memory-layout${nested ? ' has-root-offsets' : ''}`}>
+    {struct.recordKind !== 'union' && struct.sizeBits! > 0 && <figure className="memory-strip-figure">
+      <figcaption><span>Storage range</span><code>0 → {formatBits(struct.sizeBits)}</code></figcaption>
+      <div className="memory-strip" aria-label="Memory layout scaled by field size">
+        {layout.segments.map((segment) => <span key={segment.id} className={segment.kind === 'padding' ? 'strip-padding' : `strip-${segment.field!.kind}`}
+          title={`${segment.field?.name ?? 'Padding'} · local offset ${formatBits(segment.offsetBits)} · size ${formatBits(segment.sizeBits)}`}
+          style={{ left: `${100 * segment.offsetBits / struct.sizeBits!}%`, width: `${100 * segment.sizeBits / struct.sizeBits!}%` }} />)}
+      </div>
+    </figure>}
+    <div className="layout-columns"><span>{nested ? 'LOCAL' : 'OFFSET'}</span>{nested && <span>ROOT</span>}<span>MEMBER</span><span>SIZE</span></div>
+    {record.rows.map((row) => {
+      const segment = row.segment!;
+      const field = row.field;
+      const embedded = field && fieldRelationKind(field) === 'embedded';
+      const opened = !!field && expanded.includes(field.id);
+      const rootOffset = record.baseOffsetBits === undefined ? undefined : record.baseOffsetBits + segment.offsetBits;
+      return <Fragment key={row.id}>
+        <div className={`layout-row ${field ? `kind-${field.kind}` : 'is-padding'}`}>
           <code className="offset">{formatBits(segment.offsetBits)}</code>
-          <span className="layout-member" title={segment.field?.type}>{segment.field?.name ?? 'Padding'}</span>
+          {nested && <code className="root-offset" title="Offset within the outer type; array details are element-type templates">{formatBits(rootOffset)}</code>}
+          <span className="layout-member" title={field?.type}>{field?.source
+            ? <button className="field-source-name nodrag nopan" onClick={() => onSource(field.id)} aria-label={`Go to definition of field ${field.name}`}>{field.name}</button>
+            : field?.name ?? 'Padding'}</span>
           <code className="layout-size">{formatBits(segment.sizeBits)}</code>
-          {segment.field?.targetStructId && <>
-            <button className="layout-expand nodrag nopan" aria-label={`${expanded.includes(segment.field.id) ? 'Collapse' : 'Expand'} related type for ${segment.field.name}`}
-              onClick={() => onToggle(segment.field!.id)}>{expanded.includes(segment.field.id) ? '−' : '+'}</button>
-            <Handle type="source" position={Position.Right} id={segment.field.id} isConnectable={false} />
+          {field && canExpand(field.id) && <>
+            <button className={`layout-expand nodrag nopan${embedded ? ' is-embedded' : ''}`} onClick={() => onToggle(field.id)}
+              aria-label={`${opened ? 'Collapse' : 'Expand'} ${embedded ? 'embedded member' : 'pointer target for'} ${field.name}`}
+              aria-expanded={embedded ? opened : undefined} aria-pressed={embedded ? undefined : opened}
+              aria-controls={embedded ? occurrenceDomId(embeddedOccurrenceId(record.id, field.id)) : undefined}>
+              {embedded ? opened ? '▾' : '▸' : opened ? '−' : '→'}
+            </button>
+            {!embedded && <Handle type="source" position={Position.Right} id={fieldHandleId(record.id, field.id)} isConnectable={false} />}
           </>}
         </div>
-      ))}
-      <div className="layout-end"><span>End of record</span><code>{formatBits(struct.sizeBits)}</code></div>
-      {struct.recordKind === 'union' && <p className="layout-note">Union members share storage and may have overlapping offsets.</p>}
-    </div>
-  );
+        {row.child && renderEmbedded(row.child)}
+      </Fragment>;
+    })}
+    <div className="layout-end"><span>End of record</span><code>{formatBits(struct.sizeBits)}</code></div>
+    {struct.recordKind === 'union' && <p className="layout-note">Union members share storage and may have overlapping offsets.</p>}
+  </div>;
 }

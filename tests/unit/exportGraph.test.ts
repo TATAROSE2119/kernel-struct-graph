@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { mockDataset } from '../../shared/mockData';
-import { createGraphState } from '../../webview/src/graph/model';
+import { createGraphState, embeddedOccurrenceId, expandOneLevel, toggleRelation } from '../../webview/src/graph/model';
 import { graphSvg } from '../../webview/src/exportGraph';
+import { embeddedDataset } from '../fixtures/embeddedDataset';
 
 describe('portable graph image export', () => {
   it('includes the entire reachable graph outside the viewport, with escaped source text and pointer edges', () => {
@@ -19,19 +20,53 @@ describe('portable graph image export', () => {
     expect(image.svg).toContain('stroke-dasharray="6 5"');
     expect(image.svg).not.toContain('foreignObject');
   });
-  it('exports the selected layout, pagination and filters while keeping hidden-field relations', () => {
+  it('exports inline layout and hides filtered subtrees while retaining their state', () => {
     const state = createGraphState(mockDataset);
     state.views[mockDataset.rootId] = 'layout';
-    state.views['demo:device_driver'] = 'layout';
+    state.views[embeddedOccurrenceId(mockDataset.rootId, 'driver')] = 'layout';
     const layout = graphSvg(mockDataset, state).svg;
     expect(layout).toContain('Padding');
     state.views[mockDataset.rootId] = 'fields';
     state.filters[mockDataset.rootId] = 'no-matching-field';
     const filtered = graphSvg(mockDataset, state).svg;
     expect(filtered).toContain('0 visible rows');
-    expect(filtered).toContain('device_driver');
-    expect(filtered).toContain('marker-end');
+    expect(filtered).not.toContain('<title>struct bus_type</title>');
+    expect(filtered).not.toContain('marker-end');
     state.views[mockDataset.rootId] = 'collapsed';
     expect(graphSvg(mockDataset, state).svg).toContain('Collapsed');
+  });
+
+  it('exports duplicate embedded paths inside one parent and draws only pointer links to shared target types', () => {
+    let state = expandOneLevel(embeddedDataset, createGraphState(embeddedDataset), 'parent', ['left', 'right']);
+    const before = graphSvg(embeddedDataset, state).svg;
+    expect(before).toContain('left: leaf'); expect(before).toContain('right: leaf');
+    expect(before).not.toContain('marker-end=');
+    state = toggleRelation(embeddedDataset, state, embeddedOccurrenceId('parent', 'left'), 'next');
+    state = toggleRelation(embeddedDataset, state, embeddedOccurrenceId('parent', 'right'), 'next');
+    const image = graphSvg(embeddedDataset, state).svg;
+    expect(image.match(/marker-end=/g)).toHaveLength(2);
+    expect(image.match(/<title>struct leaf<\/title>/g)).toHaveLength(1);
+    expect(image).toContain('parent.left.next → leaf');
+    expect(image).toContain('parent.right.next → leaf');
+    expect(image).not.toContain('id="embedded"');
+  });
+
+  it('exports local and cumulative offsets without fabricating flexible array storage', () => {
+    const state = expandOneLevel(embeddedDataset, createGraphState(embeddedDataset), 'parent', ['right', 'tail', 'choice']);
+    state.views.parent = 'layout';
+    const image = graphSvg(embeddedDataset, state).svg;
+    expect(image).toContain('Local 8 B · Root 24 B · Size 8 B');
+    expect(image).toContain('Local 8 B · Root unknown · Size 8 B');
+    expect(image).toContain('flexible count unknown');
+    expect(image).toContain('96 B · align 8 B');
+  });
+
+  it('wraps context labels to the available export width while preserving complete source text', () => {
+    const dataset = { ...embeddedDataset, architecture: 'x86_64-unknown-linux-gnu · 64-bit · a long configuration label with generated headers' };
+    const state = createGraphState(dataset);
+    const image = graphSvg(dataset, state);
+    expect(image.svg).toContain('configuration');
+    expect(image.svg.match(/font-size="12" text-anchor="start"/g)!.length).toBeGreaterThan(1);
+    expect(image.svg).not.toContain('53" fill="#9faec1" font-size="12" text-anchor="start">' + dataset.architecture);
   });
 });

@@ -8,22 +8,22 @@ import { goToHistory, loadDocument, navigateHistory, onDocumentChanged, openRoot
 import { graphSvg, graphPng } from './exportGraph';
 import { copyGraphImage, clipboardError } from './clipboard';
 import { StructNode, type StructFlowNode } from './nodes/StructNode';
+import type { RecordActions } from './components/RecordContent';
 import {
   collapseRelations, createGraphState, expandOneLevel, getVisibleGraph, restoreGraphState, toggleRelation,
-  type GraphState, type NodeView,
+  estimateRecordHeight, occurrenceDomId, type GraphState, type NodeView,
 } from './graph/model';
-import { autoLayout, placeNewNodes } from './graph/layout';
-import { nodeContent, PAGE_SIZE } from './graph/nodeContent';
+import { autoLayout, placeNewNodes, reflowResizedNodes } from './graph/layout';
 import { restoreReadingState, saveReadingEntry, type ReadingUiState } from './graph/readingState';
 
 const nodeTypes = { struct: StructNode };
-const colors = { embedded: '#54c5b4', pointer: '#a59ae8' };
+const pointerColor = '#a59ae8';
 
 function initialize(dataset: StructDataset, saved: unknown): GraphState {
   const state = restoreGraphState(dataset, saved);
   const graph = getVisibleGraph(dataset, state);
   if (!Object.keys(state.positions).length) {
-    state.positions = autoLayout(graph.structs.map((struct) => ({ id: struct.id, width: 340, height: 200 + Math.min(PAGE_SIZE, struct.fields.length) * 56 })), graph.relations);
+    state.positions = autoLayout(graph.nodes.map((record) => ({ id: record.id, width: 340, height: estimateRecordHeight(record) })), graph.relations);
   } else {
     state.positions = placeNewNodes(graph.structs.map((struct) => struct.id), state.positions, graph.relations);
   }
@@ -83,13 +83,28 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
   const firstFit = useRef(true);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [focusedOccurrence, setFocusedOccurrence] = useState<string>();
   const [copying, setCopying] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ message: string; error: boolean }>();
   const [measurements, setMeasurements] = useState<Record<string, { width: number; height: number }>>({});
   const flow = useReactFlow<StructFlowNode>();
+  const previousMeasurements = useRef(measurements);
   const visible = useMemo(() => getVisibleGraph(dataset, state), [dataset, state]);
+  const availableTypes = useMemo(() => new Set(dataset.structs.map((struct) => struct.id)), [dataset]);
   const rootOptions = useMemo(() => dataset.structs.filter((struct) => !struct.incomplete).map((struct) => <option key={struct.id} value={struct.id}>{struct.recordKind ?? 'struct'} {struct.name}</option>), [dataset]);
-  const contents = new Map(visible.structs.map((struct) => [struct.id, nodeContent(struct, state.views[struct.id] ?? 'fields', state.pages[struct.id], state.filters[struct.id], state.kindFilters[struct.id])]));
+  useEffect(() => {
+    const grown = Object.keys(measurements).filter((id) => {
+      const previous = previousMeasurements.current[id], next = measurements[id]!;
+      return !!previous && (next.height > previous.height + 0.5 || next.width > previous.width + 0.5);
+    });
+    previousMeasurements.current = measurements;
+    if (!grown.length) return;
+    setState((current) => {
+      const graph = getVisibleGraph(dataset, current);
+      const positions = reflowResizedNodes(graph.structs.map((struct) => struct.id), current.positions, measurements, grown);
+      return positions === current.positions ? current : { ...current, positions };
+    });
+  }, [measurements, dataset]);
 
   const copyImage = async () => {
     setCopying(true);
@@ -130,7 +145,12 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
     setState((current) => {
       const next = change(current);
       const graph = getVisibleGraph(dataset, next);
-      return { ...next, positions: placeNewNodes(graph.structs.map((struct) => struct.id), next.positions, graph.relations, measurements) };
+      const ids = graph.structs.map((struct) => struct.id);
+      const sizes = Object.fromEntries(graph.nodes.map((record) => [record.id, measurements[record.id] ?? { width: 340, height: estimateRecordHeight(record) }]));
+      let positions = placeNewNodes(ids, next.positions, graph.relations, sizes);
+      const previous = getVisibleGraph(dataset, current).structs.map((struct) => struct.id);
+      if (ids.some((id) => !previous.includes(id))) positions = reflowResizedNodes(ids, positions, sizes, previous);
+      return { ...next, positions };
     });
     setSelectedEdge(null);
   }, [dataset, measurements]);
@@ -139,44 +159,40 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
     setState((current) => ({ ...current, views: { ...current.views, [id]: view }, pages: { ...current.pages, [id]: 0 } }));
   }, []);
 
-  const nodes: StructFlowNode[] = visible.structs.map((struct) => ({
-    id: struct.id,
+  const actions: RecordActions = {
+    view: setView,
+    toggle: (id, fieldId) => changeGraph((current) => toggleRelation(dataset, current, id, fieldId)),
+    expand: (id, fieldIds, kind) => changeGraph((current) => expandOneLevel(dataset, current, id, fieldIds, kind)),
+    collapse: (id) => changeGraph((current) => collapseRelations(dataset, current, id)),
+    source: openSource,
+    page: (id, page) => setState((current) => ({ ...current, pages: { ...current.pages, [id]: page } })),
+    filter: (id, filter) => setState((current) => ({ ...current, filters: { ...current.filters, [id]: filter }, pages: { ...current.pages, [id]: 0 } })),
+    kinds: (id, kinds) => setState((current) => ({ ...current, kindFilters: { ...current.kindFilters, [id]: kinds }, pages: { ...current.pages, [id]: 0 } })),
+  };
+
+  const nodes: StructFlowNode[] = visible.nodes.map((record) => ({
+    id: record.id,
     type: 'struct',
-    position: state.positions[struct.id] ?? { x: 0, y: 0 },
-    measured: measurements[struct.id],
-    selected: selectedNode === struct.id,
+    position: state.positions[record.id] ?? { x: 0, y: 0 },
+    measured: measurements[record.id],
+    selected: selectedNode === record.id,
     deletable: false,
     dragHandle: '.node-header',
     data: {
-      struct,
-      view: state.views[struct.id] ?? 'fields',
-      expanded: state.expanded[struct.id] ?? [],
-      root: struct.id === state.rootId,
-      page: state.pages[struct.id] ?? 0,
-      filter: state.filters[struct.id] ?? '',
-      kindFilters: state.kindFilters[struct.id] ?? [],
-      onView: (view) => setView(struct.id, view),
-      onToggle: (fieldId) => changeGraph((current) => toggleRelation(dataset, current, struct.id, fieldId)),
-      onExpandAll: () => changeGraph((current) => expandOneLevel(dataset, current, struct.id, contents.get(struct.id)!.matchingFields.map((field) => field.id))),
-      onCollapseRelations: () => changeGraph((current) => collapseRelations(dataset, current, struct.id)),
-      onSource: (fieldId) => openSource(struct.id, fieldId),
-      onPage: (page) => setState((current) => ({ ...current, pages: { ...current.pages, [struct.id]: page } })),
-      onFilter: (filter) => setState((current) => ({ ...current, filters: { ...current.filters, [struct.id]: filter }, pages: { ...current.pages, [struct.id]: 0 } })),
-      onKindFilters: (kinds) => setState((current) => ({ ...current, kindFilters: { ...current.kindFilters, [struct.id]: kinds }, pages: { ...current.pages, [struct.id]: 0 } })),
+      record, root: record.id === state.rootId, actions, availableTypes, focusedId: focusedOccurrence,
     },
   }));
 
   const edges: Edge[] = visible.relations.map((relation) => {
-    const embedded = relation.field.relationKind ? relation.field.relationKind === 'embedded'
-      : relation.field.kind === 'embedded' || relation.field.kind === 'union' || relation.field.kind === 'array';
-    const color = embedded ? colors.embedded : colors.pointer;
+    const color = pointerColor;
     const highlighted = selectedEdge === relation.id || relation.source === selectedNode || relation.target === selectedNode;
     return {
       id: relation.id, source: relation.source, target: relation.target,
-      sourceHandle: contents.get(relation.source)?.visibleFieldIds.has(relation.field.id) ? relation.field.id : 'summary',
+      sourceHandle: relation.sourceHandle,
       targetHandle: 'in', type: 'smoothstep',
-      label: `${relation.field.name} · ${embedded ? 'Embedded' : 'Pointer'}`,
-      style: { stroke: color, strokeWidth: highlighted ? 2.5 : 1.6, strokeDasharray: embedded ? undefined : '6 5', opacity: selectedNode && !highlighted ? 0.3 : 1 },
+      label: `${relation.memberPath.length > 12 ? relation.memberPath.slice(0, 9) + '…' : relation.memberPath} · Pointer`,
+      ariaLabel: `Pointer type relation from ${relation.memberPath} to ${dataset.structs.find((struct) => struct.id === relation.target)?.name ?? relation.target}`,
+      style: { stroke: color, strokeWidth: highlighted ? 2.5 : 1.6, strokeDasharray: '6 5', opacity: selectedNode && !highlighted ? 0.3 : 1 },
       markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
       labelStyle: { fill: color, fontSize: 11, fontFamily: 'var(--mono)' },
       labelBgStyle: { fill: 'var(--canvas)' }, labelBgPadding: [7, 5], labelBgBorderRadius: 4,
@@ -241,8 +257,16 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
           }}>{rootOptions}</select>}
           <select aria-label="Focus an expanded structure" value="" onChange={(event) => {
             const id = event.target.value;
-            if (id) { setSelectedNode(id); void flow.fitView({ nodes: [{ id }], padding: 0.4, duration: 250, maxZoom: 1 }); }
-          }}><option value="">Focus type…</option>{visible.structs.map((struct) => <option key={struct.id} value={struct.id}>{struct.name}</option>)}</select>
+            const occurrence = visible.occurrences.get(id);
+            if (occurrence) {
+              setSelectedNode(occurrence.nodeId); setFocusedOccurrence(id);
+              const element = window.document.getElementById(occurrenceDomId(id));
+              if (element) {
+                const bounds = element.getBoundingClientRect(), point = flow.screenToFlowPosition({ x: bounds.left, y: bounds.top });
+                void flow.fitBounds({ ...point, width: bounds.width / flow.getViewport().zoom, height: bounds.height / flow.getViewport().zoom }, { padding: 0.3, duration: 250 });
+              }
+            }
+          }}><option value="">Focus type…</option>{[...visible.occurrences.values()].map((record) => <option key={record.id} value={record.id}>{record.memberPath ? `${record.memberPath}: ` : ''}{record.struct.name}</option>)}</select>
           <button onClick={arrange} title="Arrange nodes using their actual dimensions">Auto Layout</button>
           <button onClick={() => void flow.fitView({ padding: 0.16, duration: 250, maxZoom: 1 })}>Fit View</button>
           <button onClick={() => requestExport(history.currentId)}>Export Image</button>
@@ -274,7 +298,7 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
         <ReactFlow<StructFlowNode> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
           onNodeClick={(_, node) => { setSelectedNode(node.id); setSelectedEdge(null); }}
           onNodeDoubleClick={(event, node) => {
-            if ((event.target as HTMLElement).closest('button, select')) return;
+            if ((event.target as HTMLElement).closest('button, select, input, .embedded-record')) return;
             setView(node.id, state.views[node.id] === 'collapsed' ? 'fields' : 'collapsed');
           }}
           onEdgeClick={(_, edge) => { setSelectedEdge(edge.id); setSelectedNode(null); }}
@@ -288,13 +312,13 @@ function StructGraph({ document, saved, onSave }: { document: ReadingDocument; s
           <MiniMap pannable zoomable nodeColor={(node) => node.id === state.rootId ? '#54c5b4' : '#7772a3'} maskColor="var(--minimap-mask)" />
         </ReactFlow>
         {activeRelation && <aside className="relation-detail"><span className="detail-eyebrow">Member declaration relationship</span><button aria-label="Close relationship details" onClick={() => setSelectedEdge(null)}>×</button>
-          <code>{activeRelation.field.name}</code><p>{activeRelation.field.type}</p>
-          <span>{(activeRelation.field.relationKind === 'embedded' || (!activeRelation.field.relationKind && ['embedded', 'union', 'array'].includes(activeRelation.field.kind))) ? 'Embedded by value: the member stores an instance of the target type.' : 'Pointer type declaration: this does not identify the runtime object being referenced.'}</span>
+          <code>{activeRelation.memberPath}</code><p>{activeRelation.field.type}</p>
+          <span>Pointer type declaration: this does not identify the runtime object being referenced.</span>
         </aside>}
       </section>
-      <footer className="status-bar"><div className="legend"><span><i className="legend-line embedded" />Embedded by value</span><span><i className="legend-line pointer" />Pointer reference</span><span><i className="legend-dot function" />Function pointer</span></div>
+      <footer className="status-bar"><div className="legend"><span><i className="legend-embedded-toggle">▸</i>Embedded members inline</span><span><i className="legend-line pointer" />Pointer reference</span><span><i className="legend-dot function" />Function pointer</span></div>
         <span className="interaction-hint">Drag a header to move · Scroll to pan · Ctrl / ⌘ + scroll to zoom</span>
-        <span className="graph-count" role="status">Types: {visible.structs.length} <b>·</b> Relations: {visible.relations.length}</span>
+        <span className="graph-count" role="status">Types: {visible.structs.length} <b>·</b> Embedded: {visible.occurrences.size - visible.structs.length} <b>·</b> Pointer links: {visible.relations.length}</span>
       </footer>
     </main>
   );

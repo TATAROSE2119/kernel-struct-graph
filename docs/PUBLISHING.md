@@ -4,7 +4,7 @@ Release identity:
 
 - Publisher: `TATAROSE`
 - Repository: `TATAROSE2119/kernel-struct-graph`
-- Version: `package.json` (currently `0.11.2`)
+- Version: `package.json`
 - License: MIT
 - Channel: Marketplace pre-release and GitHub prerelease
 

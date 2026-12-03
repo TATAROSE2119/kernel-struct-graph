@@ -42,7 +42,7 @@ exports.run = async () => {
   await fs.writeFile(${JSON.stringify(report)}, JSON.stringify({ status: 'passed', target: ${JSON.stringify(target)}, version: ${JSON.stringify(manifest.version)}, vscode: vscode.version, extensionHost: result.extensionHost, probe: result.probe }, null, 2));
 };
 `);
-  const executable = await downloadAndUnzipVSCode({ version: '1.106.0' });
+  const executable = process.env.KSG_VSCODE_EXECUTABLE || await downloadAndUnzipVSCode({ version: '1.106.0' });
   const cli = resolveCliArgsFromVSCodeExecutablePath(executable, { reuseMachineInstall: true });
   await promisify(execFile)(cli[0], [...cli.slice(1), '--extensions-dir', extensions, '--user-data-dir', userData,
     '--install-extension', resolve(`artifacts/${manifest.name}-${manifest.version}-${target}.vsix`), '--force'], { timeout: 60_000 });

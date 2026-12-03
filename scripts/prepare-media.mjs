@@ -1,7 +1,7 @@
 import { chromium } from '@playwright/test';
 import { readFile, writeFile, copyFile } from 'node:fs/promises';
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.KSG_BROWSER_PATH ? { executablePath: process.env.KSG_BROWSER_PATH } : undefined);
 try {
   const page = await browser.newPage();
   const svg = await readFile('media/icon.svg', 'utf8');
@@ -14,5 +14,5 @@ try {
     return canvas.toDataURL('image/png').split(',')[1];
   }, svg);
   await writeFile('media/icon.png', Buffer.from(png, 'base64'));
-  await copyFile('artifacts/linux-kernel-pci-graph.png', 'media/struct-map-preview.png');
+  await copyFile('artifacts/inline-member-preview.png', 'media/struct-map-preview.png');
 } finally { await browser.close(); }
