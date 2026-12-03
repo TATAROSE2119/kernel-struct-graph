@@ -362,6 +362,11 @@ def analyze(request, session=None):
         diagnostics.append({'severity': 'note', 'message':
             'Omitted compiler options under record-analysis compatibility rules: ' + ', '.join(omitted_arguments)})
     driver_query = (request.get('compilation') or {}).get('driverQuery') or {}
+    user_removed = (request.get('compilation') or {}).get('userRemovedArguments') or []
+    if user_removed:
+        diagnostics.append({'severity': 'warning', 'message':
+            'Compiler options removed by user configuration: ' + ', '.join(user_removed)
+            + '. Parsing and structure layouts may differ from the build; binary layout equivalence has not been verified.'})
     if driver_query.get('status') == 'queried':
         diagnostics.append({'severity': 'note', 'message':
             'Queried compiler ' + driver_query['compiler'] + ' (default target: ' + driver_query['target']

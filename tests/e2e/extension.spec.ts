@@ -1,14 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createRequire } from 'node:module';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 // Only the desktop VS Code API is replaced; the parser and renderer are real.
-async function createHost(page: Page, sourceFile?: string, trusted = true, options: {
+async function createHost(page: Page | undefined, sourceFile?: string, trusted = true, options: {
   selectedName?: string; output?: string; translationUnit?: string; workspace?: string; pythonPath?: string;
   cursorOffset?: number; selection?: { start: number; end: number }; content?: string;
   exportFormat?: 'png' | 'svg'; cancelSave?: boolean;
   queryName?: string; member?: string;
+  clangArgs?: string[]; filterChoices?: (string | undefined)[]; failSettingsWrite?: boolean;
 } = {}) {
   const require = createRequire(path.resolve('package.json'));
   const Module = require('node:module');
@@ -23,6 +25,9 @@ async function createHost(page: Page, sourceFile?: string, trusted = true, optio
   let reveals = 0;
   let disposed: (() => void) | undefined;
   const errors: string[] = [];
+  const errorActions: string[][] = [];
+  const settings: Record<string, unknown> = { clangArgs: options.clangArgs ?? [] };
+  const settingsWrites: { key: string; value: unknown; target: number }[] = [];
   const navigation: any[] = [];
   const pickers: any[][] = [];
   const writes: { uri: any; bytes: Buffer }[] = [];
@@ -62,7 +67,7 @@ async function createHost(page: Page, sourceFile?: string, trusted = true, optio
       postMessage: async (message: unknown) => {
         response = message;
         if ((message as any).dataset) dataset = (message as any).dataset;
-        if (page.url().endsWith('/host-webview') && !page.isClosed()) {
+        if (page && page.url().endsWith('/host-webview') && !page.isClosed()) {
           await page.evaluate((payload) => window.postMessage(payload, '*'), message);
         }
         return true;
@@ -75,6 +80,7 @@ async function createHost(page: Page, sourceFile?: string, trusted = true, optio
   const vscode = {
     Uri: { file: uri, joinPath: (base: { fsPath: string }, ...parts: string[]) => uri(path.join(base.fsPath, ...parts)) },
     ViewColumn: { Beside: 2, One: 1 }, ProgressLocation: { Notification: 15 },
+    ConfigurationTarget: { WorkspaceFolder: 3 },
     Position: class { constructor(public line: number, public character: number) {} },
     Range: class { constructor(public start: unknown, public end: unknown) {} },
     workspace: {
@@ -82,7 +88,11 @@ async function createHost(page: Page, sourceFile?: string, trusted = true, optio
       workspaceFolders: [{ uri: uri(options.workspace ?? process.cwd()) }],
       fs: { writeFile: async (target: any, bytes: Uint8Array) => { writes.push({ uri: target, bytes: Buffer.from(bytes) }); } },
       getWorkspaceFolder: () => ({ uri: uri(options.workspace ?? process.cwd()) }),
-      getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'pythonPath' && options.pythonPath ? options.pythonPath : key === 'clangPath' && process.env.KSG_CLANG ? process.env.KSG_CLANG : fallback }),
+      getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'pythonPath' && options.pythonPath ? options.pythonPath : key === 'clangPath' && process.env.KSG_CLANG ? process.env.KSG_CLANG : settings[key] ?? fallback,
+        update: async (key: string, value: unknown, target: number) => {
+          if (options.failSettingsWrite) throw new Error('Settings are read-only');
+          settings[key] = value; settingsWrites.push({ key, value, target });
+        } }),
       openTextDocument: async (file: any) => {
         if (typeof file.content === 'string') return { uri: { scheme: 'untitled' }, getText: () => file.content, languageId: file.language };
         const content = await readFile(file.fsPath, 'utf8');
@@ -96,7 +106,7 @@ async function createHost(page: Page, sourceFile?: string, trusted = true, optio
       registerWebviewViewProvider: (id: string, value: unknown) => {
         expect(id).toBe('kernelStructGraph.map'); provider = value; return disposable();
       },
-      showErrorMessage: async (message: string) => { errors.push(message); },
+      showErrorMessage: async (message: string, ...actions: string[]) => { errors.push(message); errorActions.push(actions); return options.filterChoices?.shift(); },
       showInformationMessage: async () => {},
       showInputBox: async (params: any) => params.prompt.includes('Member name') ? options.member ?? '' : options.queryName ?? options.selectedName ?? 'pci_driver',
       showSaveDialog: async (params: any) => options.cancelSave ? undefined : params.defaultUri,
@@ -129,13 +139,13 @@ async function createHost(page: Page, sourceFile?: string, trusted = true, optio
   extension.activate({ extensionUri: uri(process.cwd()), subscriptions, storageUri: uri(path.resolve(`artifacts/e2e-cache/${Date.now()}-${Math.random().toString(16).slice(2)}`)) });
   const deactivate = extension.deactivate;
   extension = { activate: extension.activate, deactivate: () => { deactivate(); view.dispose(); subscriptions.forEach((item) => item.dispose()); } };
-  await page.exposeFunction('structGraphHostMessage', async (message: unknown) => {
+  await page?.exposeFunction('structGraphHostMessage', async (message: unknown) => {
     response = undefined;
     await receive!(message);
     await new Promise((resolve) => setTimeout(resolve, 0));
     return response;
   });
-  await page.addInitScript(() => {
+  await page?.addInitScript(() => {
     (window as any).acquireVsCodeApi = () => ({
       getState: () => JSON.parse(sessionStorage.getItem('host-state') ?? 'null'),
       setState: (state: unknown) => sessionStorage.setItem('host-state', JSON.stringify(state)),
@@ -145,20 +155,67 @@ async function createHost(page: Page, sourceFile?: string, trusted = true, optio
     });
   });
   const browserErrors: string[] = [];
-  page.on('pageerror', (error) => browserErrors.push(error.message));
-  page.on('console', (message) => {
+  page?.on('pageerror', (error) => browserErrors.push(error.message));
+  page?.on('console', (message) => {
     if (message.type() === 'error' || (message.type() === 'warning' && /couldn't create edge|source handle id/i.test(message.text()))) browserErrors.push(message.text());
   });
-  await page.route('**/assets/index.*', async (route) => {
+  await page?.route('**/assets/index.*', async (route) => {
     const file = path.basename(new URL(route.request().url()).pathname);
     await route.fulfill({ body: await readFile(`dist/webview/assets/${file}`), contentType: file.endsWith('.css') ? 'text/css' : 'application/javascript' });
   });
-  await page.route('**/host-webview', (route) => route.fulfill({ body: view.webview.html, contentType: 'text/html' }));
-  return { commands, view, navigation, errors, browserErrors, extension, pickers, writes,
+  await page?.route('**/host-webview', (route) => route.fulfill({ body: view.webview.html, contentType: 'text/html' }));
+  return { commands, view, navigation, errors, errorActions, settingsWrites, browserErrors, extension, pickers, writes,
+    loadDataset: () => receive!({ type: 'loadDataset', requestId: 'host-test' }),
     get views() { return views; },
     get panels() { return panels; }, get reveals() { return reveals; },
     get dataset() { return dataset; },
   };
+}
+
+test('unknown argument action saves exact filters and retries the original selection', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'ksg-filter-ui-'));
+  const file = path.join(directory, 'source.c');
+  await writeFile(file, 'struct filter_probe { char tag; int n; };');
+  await writeFile(path.join(directory, 'compile_commands.json'), JSON.stringify([{ directory, file,
+    arguments: ['gcc', '-fksg-unknown-one', '-fksg-unknown-two', '-c', file] }]));
+  const host = await createHost(undefined, file, true, { workspace: directory, selectedName: 'filter_probe',
+    filterChoices: ['Filter and Retry', 'Filter and Retry'] });
+  try {
+    await host.commands.get('kernelStructGraph.viewStructMap')!();
+    expect(host.settingsWrites).toEqual([
+      { key: 'removeArgs', value: ['-fksg-unknown-one'], target: 3 },
+      { key: 'removeArgs', value: ['-fksg-unknown-one', '-fksg-unknown-two'], target: 3 },
+    ]);
+    await host.loadDataset();
+    expect(host.dataset.structs.find((record: any) => record.id === host.dataset.rootId).name).toBe('filter_probe');
+    expect(host.dataset.compilation.userRemovedArguments).toEqual(['-fksg-unknown-one', '-fksg-unknown-two']);
+    expect(host.dataset.diagnostics.some((item: any) => item.severity === 'warning' && item.message.includes('user configuration'))).toBe(true);
+    const count = host.errors.length;
+    await host.commands.get('kernelStructGraph.viewStructMap')!();
+    expect(host.errors).toHaveLength(count);
+    expect(host.settingsWrites).toHaveLength(2);
+    await host.commands.get('kernelStructGraph.buildIndex')!();
+    const report = JSON.parse(host.navigation.at(-1)!.document.getText());
+    expect(report.failed).toBe(0);
+    expect(report.results[0].compilation.userRemovedArguments).toEqual(['-fksg-unknown-one', '-fksg-unknown-two']);
+  } finally { host.extension.deactivate(); await rm(directory, { recursive: true, force: true }); }
+});
+
+for (const failSettingsWrite of [false, true]) {
+  test(`unknown argument ${failSettingsWrite ? 'failed settings write' : 'dismissal'} does not enable filtering`, async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'ksg-filter-ui-'));
+    const file = path.join(directory, 'source.c');
+    await writeFile(file, 'struct filter_probe { int n; };');
+    const host = await createHost(undefined, file, true, { workspace: directory, selectedName: 'filter_probe',
+      clangArgs: ['-fksg-unknown'], failSettingsWrite, filterChoices: failSettingsWrite ? ['Filter and Retry'] : [] });
+    try {
+      await host.commands.get('kernelStructGraph.viewStructMap')!();
+      expect(host.errorActions[0]).toContain('Filter and Retry');
+      expect(host.settingsWrites).toEqual([]);
+      expect(host.dataset).toBeUndefined();
+      if (failSettingsWrite) expect(host.errors.at(-1)).toContain('Settings are read-only');
+    } finally { host.extension.deactivate(); await rm(directory, { recursive: true, force: true }); }
+  });
 }
 
 test('exports a complete graph as PNG and SVG through the native save dialog under CSP', async ({ page }) => {

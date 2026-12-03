@@ -3,7 +3,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import * as vscode from 'vscode';
 import type { StructDataset } from '../shared/types';
-import { ClangParseError, ClangParser, ClangParserPool, type ClangRequest } from './ClangParser';
+import { ClangParseError, ClangParser, ClangParserPool, type ClangRequest, type ClangResult } from './ClangParser';
+import { filterUserArguments, unknownArgument } from './UserArgumentFilters';
 import { CompilationDatabaseReader, findCompilationDatabase, normalizeCompileEntry } from './CompilationDatabase';
 import type { CompileEntry } from './CompilationDatabase';
 import { contextLabel, HeaderContextIndex } from './HeaderContexts';
@@ -73,6 +74,7 @@ export class CFileAnalyzer {
         this.parser = { key, value: this.pool?.get(python, script) ?? new ClangParser(python, script) };
       }
       const extra = config.get<string[]>('clangArgs', []);
+      const removeArgs = config.get<string[]>('removeArgs', []);
       const configuredDatabase = config.get<string>('compilationDatabasePath', '').trim();
       const databasePath = await findCompilationDatabase(document.uri.fsPath, root, configuredDatabase ? executable(configuredDatabase) : '');
       let args = ['-x', 'c', '-std=gnu11', ...extra];
@@ -113,12 +115,18 @@ export class CFileAnalyzer {
           })), { placeHolder: 'Select the C file you are reading; parsing will verify that it includes the target header', matchOnDescription: true, matchOnDetail: true }))?.entry;
         }
         if (!selected) return;
-        const normalized = await normalizeCompileEntry(database, selected, extra, config.get<string[]>('queryDrivers', []).map(executable));
+        const normalized = await normalizeCompileEntry(database, selected, extra, config.get<string[]>('queryDrivers', []).map(executable), removeArgs);
         args = normalized.arguments;
         cwd = selected.directory;
         translationUnit = selected.file;
         compilation = normalized.context;
         chosenContext = { database: database.path, fingerprint: database.fingerprint, index: selected.index };
+      }
+      if (!databasePath) {
+        const filtered = filterUserArguments(args, removeArgs);
+        args = filtered.arguments;
+        compilation.removedArguments.push(...filtered.removed);
+        compilation.userRemovedArguments = filtered.removed;
       }
       const request: ClangRequest = {
         filePath, content: contentSnapshot ?? document.getText(), cwd, translationUnit, compilation,
@@ -133,15 +141,40 @@ export class CFileAnalyzer {
         request.unsavedFiles.push({ filePath: translationUnit, content: source.getText() });
       }
       this.output.appendLine(`Parsing context: ${JSON.stringify(compilation)}\nRequested arguments: ${JSON.stringify(args)}`);
-      const parsed = await vscode.window.withProgress({
-        location: vscode.ProgressLocation.Notification, title: 'Analyzing C structures with Clang', cancellable: true,
-      }, async (_, cancellation) => {
-        const controller = new AbortController();
-        const listener = cancellation.onCancellationRequested(() => controller.abort());
-        if (cancellation.isCancellationRequested) controller.abort();
-        try { return await this.parser!.value.parse(request, controller.signal); }
-        finally { listener.dispose(); }
-      });
+      let parsed: ClangResult;
+      while (true) {
+        try {
+          parsed = await vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification, title: 'Analyzing C structures with Clang', cancellable: true,
+          }, async (_, cancellation) => {
+            const controller = new AbortController();
+            const listener = cancellation.onCancellationRequested(() => controller.abort());
+            if (cancellation.isCancellationRequested) controller.abort();
+            try { return await this.parser!.value.parse(request, controller.signal); }
+            finally { listener.dispose(); }
+          });
+          break;
+        } catch (error) {
+          const arg = unknownArgument(error, request.arguments);
+          if (!arg || !vscode.workspace.getWorkspaceFolder(document.uri)) throw error;
+          this.output.appendLine(error instanceof Error ? error.message : String(error));
+          const action = await vscode.window.showErrorMessage(
+            `Clang does not recognize ${arg}. Filtering it may change parsing or structure layouts. Save an exact filter for this workspace folder and retry?`,
+            'Filter and Retry', 'Show Output');
+          if (action === 'Show Output') { this.output.show(true); return; }
+          if (action !== 'Filter and Retry') return;
+          // Read again so concurrent edits to settings are preserved. Persist
+          // before retrying: a failed write must not silently enable a filter.
+          const current = vscode.workspace.getConfiguration('kernelStructGraph', document.uri);
+          const updated = [...new Set([...current.get<string[]>('removeArgs', []), arg])];
+          await current.update('removeArgs', updated, vscode.ConfigurationTarget.WorkspaceFolder);
+          const filtered = filterUserArguments(request.arguments, [arg]);
+          request.arguments = filtered.arguments;
+          request.compilation!.removedArguments.push(...filtered.removed);
+          request.compilation!.userRemovedArguments = [...(request.compilation!.userRemovedArguments ?? []), ...filtered.removed];
+          this.output.appendLine(`User enabled removeArgs: ${arg}\nParsing context: ${JSON.stringify(request.compilation)}\nRequested arguments: ${JSON.stringify(request.arguments)}`);
+        }
+      }
       this.recentTranslationUnit = translationUnit;
       if (chosenContext) this.recentContext = chosenContext;
       this.lastRequest = request;

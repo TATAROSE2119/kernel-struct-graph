@@ -2,7 +2,7 @@
   "name": "kernel-struct-graph",
   "displayName": "Kernel Struct Graph",
   "description": "Explore C structs and Linux kernel layouts with interactive type maps, source navigation, persistent indexes, and image export.",
-  "version": "0.11.6",
+  "version": "0.11.7",
   "publisher": "TATAROSE",
   "license": "MIT",
   "private": true,
@@ -174,6 +174,15 @@
           "default": [],
           "scope": "machine",
           "description": "Absolute paths of trusted GCC-compatible compilers to query for target and system headers on the extension host. No globs. Empty disables execution. Supports ${workspaceFolder}. Queries run only in trusted workspaces; failures stop analysis."
+        },
+        "kernelStructGraph.removeArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "description": "Exact compiler options to remove during parsing. Unknown-argument errors offer Filter and Retry to save a workspace-folder filter. Supports standalone flags or --option=value; no wildcards or separate option values. Filtering can change parsing/layouts; removals are recorded as user overrides."
         }
       }
     }
@@ -188,7 +197,8 @@
         "kernelStructGraph.libclangPath",
         "kernelStructGraph.clangArgs",
         "kernelStructGraph.compilationDatabasePath",
-        "kernelStructGraph.queryDrivers"
+        "kernelStructGraph.queryDrivers",
+        "kernelStructGraph.removeArgs"
       ]
     }
   },

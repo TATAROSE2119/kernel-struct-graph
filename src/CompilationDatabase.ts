@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CompilationContext } from '../shared/types';
 import compilerArguments from '../parser/compiler_arguments.json';
 import { queryCompiler } from './CompilerQuery';
+import { filterUserArguments } from './UserArgumentFilters';
 
 export interface CompileEntry {
   index: number;
@@ -146,7 +147,7 @@ async function expandResponseFiles(args: string[], directory: string, dependenci
   return result;
 }
 
-export async function normalizeCompileEntry(database: CompileDatabase, entry: CompileEntry, extra: string[] = [], queryDrivers: string[] = []): Promise<{ arguments: string[]; context: CompilationContext }> {
+export async function normalizeCompileEntry(database: CompileDatabase, entry: CompileEntry, extra: string[] = [], queryDrivers: string[] = [], removeArgs: string[] = []): Promise<{ arguments: string[]; context: CompilationContext }> {
   const responseFiles = new Set<string>();
   const tokens = await expandResponseFiles([...entry.arguments, ...extra], entry.directory, responseFiles);
   while (tokens.length && ['ccache', 'sccache', 'distcc'].includes(basename(tokens[0]!))) tokens.shift();
@@ -158,9 +159,10 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
   if (!/(?:^|-)(?:clang|gcc|cc)(?:-\d+(?:\.\d+)*)?$/.test(compilerName)) {
     throw new CompilationDatabaseError(`Unsupported compiler command: ${compilerName}. Clang and GCC C compile commands are supported.`);
   }
+  const filtered = filterUserArguments(tokens, removeArgs);
   const args: string[] = [];
   const removed: string[] = [];
-  const original = tokens;
+  const original = filtered.arguments;
   for (let index = 0; index < original.length; index++) {
     const arg = original[index]!;
     if (/^-f(?:pass-)?plugin(?:[=-]|$)/.test(arg) || ['-load', '-plugin', '-add-plugin'].includes(arg)) {
@@ -223,5 +225,5 @@ export async function normalizeCompileEntry(database: CompileDatabase, entry: Co
   args.push('-fsyntax-only');
   return { arguments: args, context: { mode: 'database', database: database.path, databaseFingerprint: database.fingerprint,
     directory: entry.directory, translationUnit: entry.file, compiler, driverQuery, output: entry.output,
-    removedArguments: removed, responseFiles: [...responseFiles] } };
+    removedArguments: [...removed, ...filtered.removed], userRemovedArguments: filtered.removed, responseFiles: [...responseFiles] } };
 }

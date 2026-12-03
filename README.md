@@ -214,3 +214,20 @@ analysis. Unknown options remain errors. **Verify Layout with DWARF or BTF** can
 compare against a matching build artifact using `pahole`; it requires retained
 type information and currently checks type size and unambiguous member offsets
 and sizes, not alignment or ambiguous/bitfield layouts.
+
+## Filter an unsupported compiler option
+
+When source analysis reports an unknown compiler option, choose **Filter and
+Retry** to save that exact option in `kernelStructGraph.removeArgs` for the
+source file's workspace folder and retry the original source selection.
+Dismiss the notification to keep the option. Further unknown options require
+separate choices. The list is editable in workspace settings and also applies
+to subsequent workspace indexing.
+
+Filters apply only to parsing. The compilation database and build commands are
+unchanged. Matching is exact: no wildcards, separate option values, or compiler
+plugin bypasses. Inline `--option=value` forms are supported. Macro/include
+operands are preserved. Options with separate values require an explicit Clang
+context instead. User removals are recorded in the compilation context and
+produce a warning that parsing/layouts may differ from the build. Filtering an
+option does not verify binary layout equivalence.

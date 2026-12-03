@@ -41,6 +41,7 @@ export class BackendCommands {
       clangPath: runtime.clang, libclangPath: runtime.library,
       extraArguments: config.get<string[]>('clangArgs', []),
       queryDrivers: config.get<string[]>('queryDrivers', []).map(path),
+      removeArgs: config.get<string[]>('removeArgs', []),
     });
     return this.lastService = { index, database: database ?? '', root };
   }

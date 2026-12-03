@@ -26,7 +26,7 @@ export interface IndexReport {
   total: number; completed: number; passed: number; cached: number; failed: number; cancelled: boolean;
   missingScenarios: string[]; elapsedMs: number; results: (IndexSummary & { stats?: ServiceStats })[];
 }
-export interface IndexRuntime { clangPath: string; libclangPath?: string; extraArguments: string[]; queryDrivers?: string[] }
+export interface IndexRuntime { clangPath: string; libclangPath?: string; extraArguments: string[]; queryDrivers?: string[]; removeArgs?: string[] }
 
 export class WorkspaceIndex {
   private readonly reader = new CompilationDatabaseReader();
@@ -98,7 +98,7 @@ export class WorkspaceIndex {
   }
 
   private async request(database: CompileDatabase, entry: CompileEntry, relationships: boolean): Promise<ClangRequest> {
-    const normalized = await normalizeCompileEntry(database, entry, this.runtime.extraArguments, this.runtime.queryDrivers);
+    const normalized = await normalizeCompileEntry(database, entry, this.runtime.extraArguments, this.runtime.queryDrivers, this.runtime.removeArgs);
     return { filePath: entry.file, content: (await readFile(entry.file, 'utf8')).replace(/^\uFEFF/, ''), translationUnit: entry.file,
       cwd: entry.directory, arguments: normalized.arguments, compilation: normalized.context,
       clangPath: this.runtime.clangPath, libclangPath: this.runtime.libclangPath,

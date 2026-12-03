@@ -111,6 +111,7 @@ export interface CompilationContext {
   driverQuery?: DriverQuery;
   output?: string;
   removedArguments: string[];
+  userRemovedArguments?: string[];
   responseFiles?: string[];
   configHeaders?: { file: string; sha256: string }[];
 }

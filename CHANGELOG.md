@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.7 — Filter unsupported options on request
+
+- Offer **Filter and Retry** for standalone unknown compiler options. Save exact
+  user-approved filters per workspace folder, preserve the original source and
+  cursor during retries, apply filters to subsequent parsing/indexing, and record
+  user removals with layout warnings. Support cancellation and settings failures
+  without enabling a filter; preserve option operands and reject plugin bypasses.
+
 ## 0.11.6 — Query GCC toolchain defaults
 
 - Add `kernelStructGraph.queryDrivers`: an explicit list of absolute, trusted
