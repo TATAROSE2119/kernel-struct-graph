@@ -23,15 +23,17 @@ describe('real Python/libclang subprocess bridge', () => {
     const source = '/* 中文 🧩 */ struct a { int n; }; struct b { struct a child; }; void f(struct b *ptr) { (void)ptr; (void)ptr->child; }';
     const input = request(source);
     const parser = new ClangParser(python, script);
-    const pointer = { ...input, target: { offsetBytes: Buffer.byteLength(source.slice(0, source.indexOf('(void)ptr') + 6), 'utf8') } };
-    const member = { ...input, target: { offsetBytes: Buffer.byteLength(source.slice(0, source.lastIndexOf('child')), 'utf8') } };
-    const [a, b] = await Promise.all([parser.parse(pointer), parser.parse(member)]);
-    expect(a.selection?.status).toBe('resolved');
-    expect(a.dataset.structs.find((record) => record.id === a.dataset.rootId)?.name).toBe('b');
-    expect(b.dataset.structs.find((record) => record.id === b.dataset.rootId)?.name).toBe('a');
-    expect(await parser.parse(pointer)).toBe(a);
-    expect(await parser.parse(member)).toBe(b);
-  });
+    try {
+      const pointer = { ...input, target: { offsetBytes: Buffer.byteLength(source.slice(0, source.indexOf('(void)ptr') + 6), 'utf8') } };
+      const member = { ...input, target: { offsetBytes: Buffer.byteLength(source.slice(0, source.lastIndexOf('child')), 'utf8') } };
+      const [a, b] = await Promise.all([parser.parse(pointer), parser.parse(member)]);
+      expect(a.selection?.status).toBe('resolved');
+      expect(a.dataset.structs.find((record) => record.id === a.dataset.rootId)?.name).toBe('b');
+      expect(b.dataset.structs.find((record) => record.id === b.dataset.rootId)?.name).toBe('a');
+      expect(await parser.parse(pointer)).toBe(a);
+      expect(await parser.parse(member)).toBe(b);
+    } finally { parser.dispose(); }
+  }, 30_000); // First native-library load can exceed 5 seconds on macOS CI.
 
   it('resolves an inline header variable through its C translation unit even without records defined in that header', async () => {
     await writeFile(join(directory, 'types.h'), 'struct imported { long n; };');

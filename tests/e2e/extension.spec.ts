@@ -589,7 +589,10 @@ test('real Clang analysis reaches the graph, preserves bitfields and opens sourc
   const root = page.getByRole('article', { name: 'struct pci_driver', exact: true });
   await root.getByRole('button', { name: 'Expand embedded member driver', exact: true }).click();
   const driver = page.getByRole('region', { name: 'Embedded member driver: struct device_driver', exact: true });
-  await driver.getByRole('tab', { name: 'Memory Layout' }).click();
+  const memoryTab = driver.getByRole('tab', { name: 'Memory Layout' });
+  // Keyboard activation stays on the tab while the expanded canvas fits its viewport.
+  await memoryTab.press('Enter');
+  await expect(memoryTab).toHaveAttribute('aria-selected', 'true');
   await expect(driver.locator('.layout-row.is-padding')).toHaveText('17 B41 BPadding7 B');
   await driver.getByRole('button', { name: 'Expand pointer target for bus', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('Types: 2 · Embedded: 1 · Pointer links: 1');

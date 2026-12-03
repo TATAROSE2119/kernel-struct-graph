@@ -36,7 +36,7 @@ describe('persistent analysis and SQLite workspace index', () => {
     const changed = await parser.parse(nextInput);
     expect(changed.stats!.parseCount).toBeGreaterThan(next.stats!.parseCount);
     expect(changed.dataset.structs.find((record) => record.name === 'a')!.sizeBits).toBe(320);
-  });
+  }, 30_000); // Include cold native-library startup in this first integration test.
 
   it('persists configuration variants, reverse references, freshness and incremental cache results across worker restarts', async () => {
     const header = join(directory, 'types.h');
