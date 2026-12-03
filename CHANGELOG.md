@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.4 — Legacy ARM GCC compiler option compatibility
+
+- Fix [#1](https://github.com/TATAROSE2119/kernel-struct-graph/issues/1): omit
+  legacy ARM GCC `-mapcs`, `-mapcs-frame` and `-mno-apcs-frame` code-generation
+  options from compilation-database arguments and record them as removed options.
+  Preserve the cross target and layout-affecting options; verify 32-bit ARM
+  pointers, ABI alignment, packed records and semantic selection through the
+  parser service for command strings, argument arrays and response files.
+- Clarify that package architecture and the environment-check probe describe the
+  extension host, independently of the C project's cross-compilation target.
+
 ## 0.11.3 — Inline embedded records
 
 - Expand embedded structs, unions and record-array templates inside their parent;

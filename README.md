@@ -84,6 +84,10 @@ LLVM paths are detected automatically; LLVM 18 can be selected when matching
 builtin headers are needed. Python and the bundled native library must use the
 same CPU architecture. The environment check explains architecture mismatches.
 
+Package architecture follows the extension host, independently of the C target:
+a Linux x64 host can analyze a 32-bit ARM project. The environment check probes
+the host defaults; it does not validate the project's compilation database.
+
 Public platform packages are gated on native CI and packaged-worker checks.
 An archive or library-format check alone is not evidence of native execution.
 
@@ -110,6 +114,11 @@ An explicit target, cross-compiler name or unambiguous x86 / ARM64 Kbuild contex
 determines the kernel target ABI. If it cannot be determined, set a suitable
 `--target` in `kernelStructGraph.clangArgs`. The extension does not silently use
 the host Mac ABI for a Linux kernel request.
+
+For ARM GCC compilation databases, normalization omits the legacy stack-frame
+generation options `-mapcs`, `-mapcs-frame` and `-mno-apcs-frame`, which libclang
+does not accept, and records them in the compilation context's removed options.
+CPU, ABI, floating-point, endianness and structure-layout options are preserved.
 
 Compilation databases may come from a newer Clang than the bundled libclang 18.
 The parser checks the loaded library and, when unsupported, omits

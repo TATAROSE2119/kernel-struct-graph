@@ -94,6 +94,70 @@ describe('real Python/libclang subprocess bridge', () => {
     } finally { parser.dispose(); }
   });
 
+  it.each([
+    { format: 'arguments', frameFlag: '-mapcs' },
+    { format: 'command', frameFlag: '-mapcs-frame' },
+    { format: 'response file', frameFlag: '-mno-apcs-frame' },
+  ])('parses legacy ARM GCC $format while preserving target and layout semantics', async ({ format, frameFlag }) => {
+    await mkdir(join(directory, 'include dir'));
+    await writeFile(join(directory, 'include dir/types.h'), 'enum state { idle, ready };');
+    await writeFile(join(directory, 'config.h'), '#define COUNT 3\n');
+    const source = '#include <types.h>\nstruct root { char tag; double value; void *next; enum state state; char values[COUNT]; };\n'
+      + 'void inspect(struct root *ptr) { (void)ptr->next; }';
+    const input = request(source);
+    const databaseFile = join(directory, 'compile_commands.json');
+    const compiler = '/opt/arm-2009q3/bin/arm-none-linux-gnueabi-gcc';
+    const quote = (tokens: string[]) => tokens.map((token) => `'${token.replaceAll("'", "'\\''")}'`).join(' ');
+    const parser = new ClangParser(python, script);
+    const ids = new Set<string>();
+    try {
+      for (const layout of [
+        { abi: 'aapcs-linux', packed: false, size: 192, align: 64, offsets: [0, 64, 128, 160, 168] },
+        { abi: 'apcs-gnu', packed: false, size: 160, align: 32, offsets: [0, 32, 96, 128, 136] },
+        { abi: 'aapcs-linux', packed: true, size: 136, align: 8, offsets: [0, 8, 72, 104, 112] },
+      ]) {
+        const flags = ['-D__KERNEL__', '-mcpu=cortex-a8', `-mabi=${layout.abi}`, '-mfloat-abi=soft', '-mlittle-endian',
+          '-fshort-enums', '-I', 'include dir', '-include', 'config.h', frameFlag, ...(layout.packed ? ['-fpack-struct=1'] : [])];
+        await writeFile(join(directory, 'flags.rsp'), quote(flags));
+        const args = ['ccache', compiler, ...(format === 'response file' ? ['@flags.rsp'] : flags),
+          '-c', 'source with spaces.c', '-o', 'source.o'];
+        await writeFile(databaseFile, JSON.stringify([{ directory, file: input.filePath,
+          ...(format === 'command' ? { command: quote(args) } : { arguments: args }) }]));
+        const db = await new CompilationDatabaseReader().read(databaseFile);
+        const normalized = await normalizeCompileEntry(db, db.entries[0]!);
+        const result = await parser.parse({ ...input, arguments: normalized.arguments, compilation: normalized.context,
+          target: { offsetBytes: source.indexOf('(void)ptr') + '(void)'.length }, analysis: { relationships: true } });
+        const record = result.dataset.structs.find((item) => item.name === 'root')!;
+        expect(result.dataset.architecture).toMatch(/^arm.*32-bit$/);
+        expect(result.dataset.compileArgs).toContain('--target=arm-none-linux-gnueabi');
+        expect(result.dataset.compileArgs).toContain(`-mabi=${layout.abi}`);
+        expect(record.sizeBits).toBe(layout.size);
+        expect(record.alignBits).toBe(layout.align);
+        expect(record.fields.map((field) => field.offsetBits)).toEqual(layout.offsets);
+        expect(record.fields.map((field) => field.sizeBits)).toEqual([8, 64, 32, 8, 24]);
+        expect(result.selection?.status).toBe('resolved');
+        expect(result.dataset.analysis?.accesses.some((access) => access.member === 'next')).toBe(true);
+        expect(result.dataset.compilation?.removedArguments).toContain(frameFlag);
+        expect(result.dataset.compileArgs).not.toContain(frameFlag);
+        ids.add(result.dataset.id);
+      }
+      expect(ids.size).toBe(3);
+    } finally { parser.dispose(); }
+  });
+
+  it('still rejects unknown ARM layout options after removing legacy frame switches', async () => {
+    const input = request('struct root { char value; };');
+    const db = { path: join(directory, 'compile_commands.json'), fingerprint: 'test', entries: [] };
+    const unknown = '-mksg-unknown-record-layout=32';
+    const normalized = await normalizeCompileEntry(db, { index: 0, file: input.filePath, directory,
+      arguments: ['arm-none-linux-gnueabi-gcc', '-mapcs', unknown, '-c', input.filePath] });
+    const parser = new ClangParser(python, script);
+    try {
+      await expect(parser.parse({ ...input, arguments: normalized.arguments, compilation: normalized.context }))
+        .rejects.toThrow(`unknown argument: '${unknown}'`);
+    } finally { parser.dispose(); }
+  });
+
   it('handles cancellation and missing Python without an unhandled stdin error', async () => {
     const controller = new AbortController();
     controller.abort();

@@ -130,7 +130,10 @@ const outputFlags = new Set(['-o', '-MF', '-MT', '-MQ', '-MJ', '-serialize-diagn
 const actionFlags = new Set(['-c', '-S', '-E', '-M', '-MM', '-MD', '-MMD', '-MP', '-MG', '-fsyntax-only']);
 const gccCodegenFlags = new Set(['-fconserve-stack', '-fno-var-tracking-assignments', '-fno-allow-store-data-races',
   '-fno-inline-functions-called-once', '-femit-struct-debug-baseonly', '-mindirect-branch-register',
-  '-mindirect-branch-cs-prefix', '-mrecord-mcount']);
+  '-mindirect-branch-cs-prefix', '-mrecord-mcount',
+  // Legacy ARM APCS frame switches affect function prologues, not record layout.
+  // Keep ABI, CPU, floating-point, endianness and structure-layout flags intact.
+  '-mapcs', '-mapcs-frame', '-mno-apcs-frame']);
 
 async function expandResponseFiles(args: string[], directory: string, dependencies: Set<string>, stack: string[] = []): Promise<string[]> {
   const result: string[] = [];

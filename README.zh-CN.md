@@ -61,6 +61,9 @@ Linux 安装包面向 glibc 发行版。Windows 用户可以使用 **WSL**，或
 在 macOS 中，安装 Python 3.9 及以上版本和 Xcode Command Line Tools。插件会自动查找 Homebrew Python 和 LLVM；
 需要匹配的内置头文件时，可以选择 LLVM 18。Python 和内置原生库必须使用相同 CPU 架构，环境检查命令会说明架构不匹配的问题。
 
+安装包架构对应扩展宿主，与 C 项目的目标架构独立：Linux x64 宿主可以分析 32 位 ARM 项目。
+环境检查使用宿主默认目标进行探测，不会验证项目的编译数据库。
+
 公开的平台安装包必须通过对应平台的原生 CI 和打包解析器检查。仅通过归档或原生库文件格式检查，不代表已在目标平台运行验证。
 
 ## 阅读 Linux 内核源码
@@ -81,6 +84,10 @@ python3 scripts/clang-tools/gen_compile_commands.py -o compile_commands.json
 内核目标 ABI 由显式目标参数、交叉编译器名称或明确的 x86 / ARM64 Kbuild 上下文决定。
 无法确定目标时，请在 `kernelStructGraph.clangArgs` 中设置合适的 `--target`。
 插件不会在分析 Linux 内核时默默套用宿主 Mac 的 ABI。
+
+对于 ARM GCC 编译数据库，参数规范化会移除 libclang 不接受的旧版栈帧生成选项
+`-mapcs`、`-mapcs-frame` 和 `-mno-apcs-frame`，并在编译上下文的已移除参数中记录。
+CPU、ABI、浮点、字节序和结构体布局选项会继续保留。
 
 编译数据库可能由比内置 libclang 18 更新的 Clang 生成。插件会检测实际加载的库，
 按需移除其不支持的 `-fexperimental-late-parse-attributes`（及否定形式）、
