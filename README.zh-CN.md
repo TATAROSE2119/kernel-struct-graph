@@ -2,9 +2,9 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-在阅读 Linux 内核和驱动源码时，以交互图查看 C 结构体。右击结构体类型名、变量或成员表达式，选择 **View Struct Map**，即可在 VS Code 的右侧辅助边栏打开关系图。
+用交互图查看 Linux 内核、驱动和其他 C 项目里的结构体。右击结构体类型名、变量或成员表达式，选择 **View Struct Map**，即可在 VS Code 的右侧辅助边栏打开关系图。
 
-**预览版 · MIT 许可证 · VS Code 1.106 及以上**
+**MIT 许可证 · VS Code 1.106 及以上**
 
 ![PCI 驱动结构体关系图](media/struct-map-preview.png)
 
@@ -17,6 +17,7 @@
 - 查看 Clang 提供的大小、对齐、位偏移和 Padding。
 - 恢复最近的阅读会话，包括已展开节点、筛选条件和图形布局。
 - 建立区分编译配置的持久化类型索引和反向引用索引。
+- 跨已索引的翻译单元查找前向声明的定义，并比较冲突的结构体布局。
 - 查看 `container_of`、链表宿主、回调绑定、成员访问以及跨索引文件有限参数转发的源码证据。
 - 将当前展开图导出为 PNG 或 SVG，或直接**复制 PNG 图片到剪贴板**，粘贴到文档或对话中。
 
@@ -24,7 +25,7 @@
 
 ## 安装并打开第一张结构图
 
-1. 从 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=TATAROSE.kernel-struct-graph) 安装预发布版，并安装到源码工作区所在的环境。
+1. 从 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=TATAROSE.kernel-struct-graph) 将插件安装到源码工作区所在的环境。
    如果使用下载的 VSIX，运行 **Extensions: Install from VSIX...**，选择与该环境操作系统和 CPU 匹配的安装包。
 2. 安装 **Python 3.9 及以上版本**和 **Clang 驱动**。插件已内置 libclang 18.1.1 及其 Python 绑定。
    使用 VSIX 安装后，无需 Node.js、npm、项目虚拟环境或单独执行 pip 安装。
@@ -45,6 +46,13 @@
 元素类型模板；柔性数组不推测实际元素数量和存储。联合体保持重叠偏移，展开不改变父级大小或
 Padding。阅读历史、SVG/PNG 导出和图片复制使用相同的可见成员树及指针关系。
 
+## 查找类型定义并比较布局
+
+为 C 项目准备 `compile_commands.json` 后，点击图工具栏中的 **Index**，也可以点击指针旁的
+**Incomplete (Build Index to resolve)**。选择索引范围和分析深度，构建完成后点击指针箭头即可查看索引中的定义。
+解析后的卡片可以跳转到定义源码。存在冲突时，可点击卡片中的 **Layout Variants** 切换布局或比较字段，
+也可以在 **Index** 面板中点击 **List Conflicting Struct Definitions** 浏览冲突。
+
 ## 平台安装包
 
 | 源码工作区 / 扩展宿主 | 安装包目标 |
@@ -55,7 +63,7 @@ Padding。阅读历史、SVG/PNG 导出和图片复制使用相同的可见成�
 | macOS，Apple Silicon | `darwin-arm64` |
 
 Linux 安装包面向 glibc 发行版。Windows 用户可以使用 **WSL**，或通过 **Remote SSH** 连接 Linux 工作区。
-从 Mac 或 Windows 电脑连接 Linux 时，应将插件安装到 Linux 工作区。当前预览版不提供原生 Windows 或 Alpine/musl 安装包。
+从 Mac 或 Windows 电脑连接 Linux 时，应将插件安装到 Linux 工作区。本版本不提供原生 Windows 或 Alpine/musl 安装包。
 
 在 Ubuntu / Debian / WSL 中，使用系统包管理器安装 `python3` 和 `clang`。
 在 macOS 中，安装 Python 3.9 及以上版本和 Xcode Command Line Tools。插件会自动查找 Homebrew Python 和 LLVM；
@@ -105,7 +113,7 @@ python3 scripts/clang-tools/gen_compile_commands.py -o compile_commands.json
 
 关系报告保留源码位置和置信标签。回调绑定描述静态赋值关系。
 组合参数流路径属于**候选路径**，仅覆盖直接转发，深度最多八层。
-当前预览版不覆盖通用指针别名、任意宏内部逻辑或完整的路径敏感分析。查询结果为空，不代表不存在访问。
+分析范围不包括通用指针别名、任意宏内部逻辑或完整的路径敏感分析。查询结果为空，不代表不存在访问。
 
 **Verify Layout with DWARF or BTF** 可选用 `pahole`，与配置匹配的已有构建产物比较布局。
 独立对象符号校验需要合适的编译器、ELF 对象和支持 GNU 风格选项的 `nm`。

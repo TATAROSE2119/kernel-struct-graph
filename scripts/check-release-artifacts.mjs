@@ -14,12 +14,13 @@ for (const target of Object.keys(runtimePlatforms.targets)) {
   // Inspect each archive's real identity instead of relying on its filename.
   execFileSync('python3', ['-c', [
     'import json,sys,zipfile,xml.etree.ElementTree as E',
-    'z=zipfile.ZipFile(sys.argv[1]); p=json.loads(z.read("extension/package.json"))',
-    'assert p["publisher"]==sys.argv[2] and p["version"]==sys.argv[3]',
+    'z=zipfile.ZipFile(sys.argv[1]); p=json.loads(z.read("extension/package.json")); preview=json.loads(sys.argv[4])',
+    'assert p["publisher"]==sys.argv[2] and p["version"]==sys.argv[3] and p["preview"] is preview, "Unexpected package identity or release channel"',
     'license_path=next(n for n in z.namelist() if n.lower() in ("extension/license","extension/license.txt"))',
     'assert z.read(license_path) and z.read("extension/THIRD_PARTY_NOTICES.md")',
     'm=E.fromstring(z.read("extension.vsixmanifest"))',
-    'assert any(n.attrib.get("Id")=="Microsoft.VisualStudio.Code.PreRelease" and n.attrib.get("Value")=="true" for n in m.iter())',
-  ].join('\n'), `${stem}.vsix`, manifest.publisher, manifest.version], { stdio: 'inherit' });
-  console.log(`PASS ${target}: identity, preview marker, licenses and native worker`);
+    'markers=[n.attrib.get("Value") for n in m.iter() if n.attrib.get("Id")=="Microsoft.VisualStudio.Code.PreRelease"]',
+    'assert markers==(["true"] if preview else []), "Unexpected VSIX prerelease marker"',
+  ].join('\n'), `${stem}.vsix`, manifest.publisher, manifest.version, JSON.stringify(manifest.preview)], { stdio: 'inherit' });
+  console.log(`PASS ${target}: identity, release channel, licenses and native worker`);
 }

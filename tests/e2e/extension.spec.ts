@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deviceModelHeader } from '../fixtures/compileDatabaseExample';
@@ -238,11 +238,13 @@ test('resolves indexed variants through the sidebar and patches the active readi
       type: 'resolveIncomplete', requestId, structId: forward.id, structName: forward.name, layoutDigest,
     });
     const result = await resolve('resolve');
+    const definition = await realpath(near);
     expect(result).toMatchObject({ type: 'incompleteResolved', struct: { id: forward.id, hasConflict: true,
-      resolvedOrigin: { sourceTu: near } } });
+      resolvedOrigin: { sourceTu: near, headerFile: definition }, source: { file: definition } } });
     expect(result.struct.fields[0].targetStructId).toBe(result.extraStructs[0].id);
-    await host.sendMessage({ type: 'openSourceLocation', file: near, line: result.struct.source.line, column: result.struct.source.column });
-    await expect.poll(() => host.navigation.at(-1)?.document.uri.fsPath).toBe(near);
+    await host.sendMessage({ type: 'openSourceLocation', file: result.struct.resolvedOrigin.headerFile,
+      line: result.struct.source.line, column: result.struct.source.column });
+    await expect.poll(() => host.navigation.at(-1)?.document.uri.fsPath).toBe(definition);
     const alternate = result.struct.layoutVariants.find((variant: any) => variant.layoutDigest !== result.struct.layoutDigest);
     const switched = await resolve('switch', alternate.layoutDigest);
     expect(switched.struct).toMatchObject({ id: forward.id, layoutDigest: alternate.layoutDigest, resolvedOrigin: { sourceTu: far } });

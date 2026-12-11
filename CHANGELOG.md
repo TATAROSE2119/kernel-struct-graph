@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0 — First stable release
+
+- Resolve pointer targets that are only forward-declared by searching indexed C
+  translation units. See where the definition came from and jump to its source.
+- Detect conflicting layouts across compilation contexts. Switch variants in
+  place and compare field additions, removals, type changes and offsets.
+  Anonymous records in different files are grouped separately.
+- Build the workspace index directly from the graph and choose the scope and
+  analysis depth. Browse conflicts from the same panel.
+- Make more room for the graph with compact cards and toolbars, on-demand
+  context and diagnostics, a minimap toggle, and Zen mode.
+
 ## 0.11.7 — Filter unsupported options on request
 
 - Run Apple Silicon native validation on the supported macOS 26 ARM64 runner.

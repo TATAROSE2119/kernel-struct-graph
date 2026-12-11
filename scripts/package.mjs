@@ -14,6 +14,9 @@ const native = resolveTarget(`${process.platform}-${process.arch}`);
 const targets = args.includes('--all') ? [...Object.keys(runtimePlatforms.targets).filter((target) => target !== native), native]
   : [resolveTarget(targetIndex >= 0 ? args[targetIndex + 1] : undefined)];
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const release = args.includes('--release');
+const preRelease = args.includes('--pre-release') || (release && manifest.preview === true);
+if (release && preRelease !== manifest.preview) throw new Error('Release packaging must match the preview setting in package.json.');
 function run(command, argv, target, wheel = true) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, argv, { stdio: 'inherit', env: { ...process.env, KSG_TARGET: target, KSG_RUNTIME_SOURCE: wheel ? 'wheel' : 'installed' } });
@@ -23,12 +26,12 @@ function run(command, argv, target, wheel = true) {
 }
 let staged;
 try {
-  if (args.includes('--release')) await run(process.execPath, ['scripts/release-check.mjs'], native, false);
+  if (release) await run(process.execPath, ['scripts/release-check.mjs'], native, false);
   for (const target of targets) {
     staged = target;
     await run(process.execPath, [require.resolve('@vscode/vsce/vsce'), 'package', '--target', target, '--no-dependencies', '--githubBranch', 'main',
-      ...(args.includes('--release') ? [] : ['--allow-missing-repository', '--no-rewrite-relative-links']),
-      ...(args.includes('--pre-release') ? ['--pre-release'] : []),
+      ...(release ? [] : ['--allow-missing-repository', '--no-rewrite-relative-links']),
+      ...(preRelease ? ['--pre-release'] : []),
       '--out', `artifacts/${manifest.name}-${manifest.version}-${target}.vsix`], target);
   }
 } finally {

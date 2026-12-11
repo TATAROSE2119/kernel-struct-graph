@@ -1,4 +1,4 @@
-# Publishing previews
+# Publishing releases
 
 Release identity:
 
@@ -6,7 +6,7 @@ Release identity:
 - Repository: `TATAROSE2119/kernel-struct-graph`
 - Version: `package.json`
 - License: MIT
-- Channel: Marketplace pre-release and GitHub prerelease
+- Channel: `package.json` (`"preview": false` for stable, `"preview": true` for preview)
 
 ## One-time Marketplace account setup
 
@@ -30,7 +30,7 @@ See the [official Trusted Publishing instructions](https://code.visualstudio.com
 
 ## Release trigger and gates
 
-The **Validate and publish preview** workflow validates every main-branch push.
+The **Validate and publish** workflow validates every main-branch push.
 Publishing is enabled only for a main-branch commit whose message starts with
 `Release `, or an explicit **Run workflow** invocation on the chosen revision.
 
@@ -41,15 +41,16 @@ supported macOS 26 ARM64 runner; Intel validation continues on macOS 15.
 
 Every platform must first pass unit/parser tests, packaging, the real packaged
 worker, a real VS Code Extension Host check, and Webview regression tests.
-The publishing job rechecks archive identity, pre-release markers, licenses and
-native worker evidence before uploading any platform package.
+The publishing job rechecks archive identity, the release channel, licenses and
+native worker evidence before uploading any platform package. Preview versions
+use a VSIX prerelease marker and the Marketplace `--pre-release` flag.
 It also checks publisher-side records after uploading and fails if any platform
 is missing. Upload retries use `--skip-duplicate`, so platforms already
 registered are kept. Registration and Marketplace validation are separate:
 `flags = 1` means that platform version has passed server-side validation.
 
 After Marketplace upload succeeds, the workflow creates the matching `v<version>`
-GitHub prerelease, attaches the same VSIX files and includes SHA256 checksums.
+GitHub release in the same channel, with the same VSIX files and SHA256 checksums.
 Add `docs/releases/<version>.md` before triggering a new release.
 
 ## Inspect Marketplace validation
@@ -75,7 +76,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r parser/requirements.txt
 npm run build
 npm run release:check
-npm run package:preview
+npm run package -- --all --release
 ```
 
 Local cross-packaging validates archive/library formats. It does not satisfy the

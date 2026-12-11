@@ -59,7 +59,7 @@ jobs:
           RELEASE_BUILD: ${{ inputs.release }}
         run: |
           if [ "$RELEASE_BUILD" = 'true' ]; then
-            npm run package -- --target ${{ matrix.target }} --release --pre-release
+            npm run package -- --target ${{ matrix.target }} --release
           else
             npm run package -- --target ${{ matrix.target }}
           fi

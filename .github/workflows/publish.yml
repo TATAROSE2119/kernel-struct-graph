@@ -1,4 +1,4 @@
-name: Validate and publish preview
+name: Validate and publish
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Publish a preview or inspect Marketplace validation
+        description: Publish a release or inspect Marketplace validation
         type: choice
         options: [publish, status, repair]
         default: publish
@@ -51,8 +51,13 @@ jobs:
           node scripts/check-release-artifacts.mjs
       - name: Install the pinned Marketplace client
         run: npm install --prefix "$RUNNER_TEMP/marketplace-tools" --no-save --no-package-lock @vscode/vsce@4.1.1
-      - name: Publish verified preview packages with Trusted Publishing
-        run: '"$RUNNER_TEMP/marketplace-tools/node_modules/.bin/vsce" publish --oidc --pre-release --skip-duplicate --packagePath artifacts/*.vsix'
+      - name: Publish verified packages with Trusted Publishing
+        run: |
+          channel=()
+          if [ "$(node -p 'require("./package.json").preview')" = 'true' ]; then
+            channel+=(--pre-release)
+          fi
+          "$RUNNER_TEMP/marketplace-tools/node_modules/.bin/vsce" publish --oidc "${channel[@]}" --skip-duplicate --packagePath artifacts/*.vsix
       - name: Verify every platform was registered by Marketplace
         run: node scripts/marketplace-status.cjs --require-platforms
 
@@ -140,10 +145,16 @@ jobs:
           pattern: kernel-struct-graph-*
           merge-multiple: true
           path: artifacts
-      - name: Publish the matching GitHub prerelease
+      - name: Publish the matching GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p 'require("./package.json").version')
-          sha256sum artifacts/*.vsix > artifacts/SHA256SUMS
-          gh release create "v$version" artifacts/*.vsix artifacts/SHA256SUMS --target "$GITHUB_SHA" --title "Kernel Struct Graph $version Preview" --notes-file "docs/releases/$version.md" --prerelease
+          title="Kernel Struct Graph $version"
+          channel=(--latest)
+          if [ "$(node -p 'require("./package.json").preview')" = 'true' ]; then
+            title="$title Preview"
+            channel=(--prerelease)
+          fi
+          (cd artifacts && sha256sum -- *.vsix > SHA256SUMS)
+          gh release create "v$version" artifacts/*.vsix artifacts/SHA256SUMS --target "$GITHUB_SHA" --title "$title" --notes-file "docs/releases/$version.md" "${channel[@]}"

@@ -9,7 +9,8 @@ check('license', manifest.license === 'MIT' && existsSync('LICENSE'), 'The proje
 const repository = typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url;
 check('repository', /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\.git)?$/.test(repository ?? ''), 'Configure the actual project GitHub repository.');
 check('version', /^\d+\.\d+\.\d+$/.test(manifest.version), manifest.version);
-check('preview', manifest.preview === true, 'First public release is a preview.');
+check('release-channel', typeof manifest.preview === 'boolean', 'Set preview to true for a prerelease or false for a stable release.');
+check('release-notes', existsSync(`docs/releases/${manifest.version}.md`), 'Release notes must match the packaged version.');
 for (const file of ['README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md', 'media/icon.png', 'media/struct-map-preview.png', '.github/workflows/publish.yml']) {
   check(file, existsSync(file), 'Required release material.');
 }

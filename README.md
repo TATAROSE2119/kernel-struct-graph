@@ -2,11 +2,11 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Explore C structures while reading Linux kernel and driver code. Right-click a
+Explore C structures in Linux kernel, driver and other C projects. Right-click a
 structure name, variable or member expression and choose **View Struct Map** to
 open an interactive graph in VS Code's secondary sidebar.
 
-**Preview · MIT licensed · VS Code 1.106+**
+**MIT licensed · VS Code 1.106+**
 
 ![PCI driver structure map](media/struct-map-preview.png)
 
@@ -22,6 +22,8 @@ the selected architecture, generated headers and kernel configuration.
 - Inspect Clang-derived sizes, alignment, bit offsets and padding.
 - Restore recent reading sessions with their expanded nodes, filters and layout.
 - Build a persistent, configuration-aware type and reverse-reference index.
+- Follow forward declarations across indexed translation units and compare
+  conflicting layouts.
 - Inspect source evidence for `container_of`, list ownership, callback bindings,
   member accesses and bounded argument forwarding across indexed files.
 - Export the current expanded graph as PNG or SVG, or **copy it as a PNG image**
@@ -32,7 +34,7 @@ labels are in English. This README is also available in [Simplified Chinese](REA
 
 ## Install and open your first map
 
-1. Install the preview from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=TATAROSE.kernel-struct-graph)
+1. Install the extension from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=TATAROSE.kernel-struct-graph)
    in the environment that contains your source workspace.
    For a downloaded VSIX, run **Extensions: Install from VSIX...** and choose the
    package matching that environment's operating system and CPU.
@@ -64,6 +66,15 @@ and storage remain unknown. Unions retain overlapping offsets. Expansion does
 not change a parent's size or padding. Reading history, SVG/PNG export and image
 copy preserve the same visible member tree and pointer links.
 
+## Resolve types and compare layouts
+
+With a `compile_commands.json` for your C project, open **Index** in the graph
+toolbar or select **Incomplete (Build Index to resolve)** next to a pointer.
+Choose a scope and analysis depth, build the index, then use the pointer arrow
+to follow the indexed definition. A resolved card links to its source. Open
+**Layout Variants** on a conflicting card to switch layouts or compare fields,
+or use **List Conflicting Struct Definitions** in the **Index** panel.
+
 ## Platform packages
 
 | Source workspace / extension host | Package target |
@@ -76,7 +87,7 @@ copy preserve the same visible member tree and pointer links.
 Linux packages target glibc distributions. Windows users can use **WSL** or a
 Linux workspace through **Remote SSH**. When connecting from a Mac or Windows PC
 to Linux, install the extension in the Linux workspace. A native Windows or
-Alpine/musl package is not included in this preview.
+Alpine/musl package is not included in this release.
 
 On Ubuntu / Debian / WSL, install `python3` and `clang` using your package manager.
 On macOS, install Python 3.9+ and Xcode Command Line Tools. Homebrew Python and
@@ -143,7 +154,7 @@ Relationship reports retain source positions and confidence labels. Callback
 bindings describe static assignments. Composed argument-flow paths are
 **candidates**, limited to direct forwarding and at most eight levels. General
 pointer aliasing, arbitrary macro internals and complete path-sensitive analysis
-are outside this preview's coverage. An empty query is not proof of no accesses.
+are outside the analysis coverage. An empty query is not proof of no accesses.
 
 **Verify Layout with DWARF or BTF** optionally uses `pahole` to compare an existing
 matching build artifact. Independent object-symbol checks require a compiler
