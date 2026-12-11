@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, ReactFlowProvider,
-  useReactFlow, type Edge, type NodeChange,
+  useReactFlow, type NodeChange,
 } from '@xyflow/react';
 import type { ReadingDocument, ReadingHistoryEntry, StructDataset, StructInfo, WorkspaceIndexBuildOptions, WorkspaceIndexBuildState } from '../../shared/types';
 import { mergeResolvedStructs } from '../../shared/mergeResolvedStructs';
@@ -11,24 +11,64 @@ import { goToHistory, loadDocument, navigateHistory, onDocumentChanged, openRoot
 import { graphSvg, graphPng } from './exportGraph';
 import { copyGraphImage, clipboardError } from './clipboard';
 import { StructNode, type StructFlowNode } from './nodes/StructNode';
+import { PointerEdge, type PointerFlowEdge } from './edges/PointerEdge';
 import type { RecordActions } from './components/RecordContent';
 import {
   collapseRelations, createGraphState, expandOneLevel, getVisibleGraph, restoreGraphState, toggleRelation,
-  estimateRecordHeight, fieldRelationKind, occurrenceDomId, type GraphState, type NodeView,
+  estimateRecordHeight, fieldHandleId, fieldRelationKind, occurrenceDomId, summaryHandleId,
+  type GraphState, type NodeView, type RecordProjection, type VisibleGraph,
 } from './graph/model';
-import { autoLayout, placeNewNodes, reflowResizedNodes } from './graph/layout';
+import { autoLayout, CARD_WIDTH, computeEdgeLanes, placeNewNodes, reflowResizedNodes, type LayoutEdge } from './graph/layout';
 import { restoreReadingState, saveReadingEntry, type ReadingUiState } from './graph/readingState';
+import { useThemePalette } from './theme';
 
 const nodeTypes = { struct: StructNode };
-const pointerColor = '#a59ae8';
+const edgeTypes = { pointer: PointerEdge };
+
+function estimateHandleFractions(record: RecordProjection): Map<string, number> {
+  const handles = new Map<string, number>([[summaryHandleId(record.id), 40]]);
+  let y = 96;
+  const walk = (item: RecordProjection, depth: number) => {
+    if (depth > 0) {
+      handles.set(summaryHandleId(item.id), y + 18);
+      y += 66;
+    }
+    if (item.view === 'collapsed') { y += 34; return; }
+    y += 29;
+    if (item.view === 'layout') y += 74;
+    const rowH = item.view === 'layout' ? 34 : 42;
+    for (const row of item.rows) {
+      if (row.field && fieldRelationKind(row.field) === 'pointer') {
+        handles.set(fieldHandleId(item.id, row.field.id), y + rowH / 2);
+      }
+      y += rowH;
+      if (row.child) walk(row.child, depth + 1);
+    }
+    y += item.view === 'layout' ? 58 : 28;
+  };
+  walk(record, 0);
+  const total = Math.max(y, 120);
+  return new Map([...handles.entries()].map(([handleId, handleY]) => [handleId, Math.max(0.08, Math.min(0.92, handleY / total))]));
+}
+
+function layoutEdges(graph: VisibleGraph): LayoutEdge[] {
+  const fractionsByNode = new Map(graph.nodes.map((record) => [record.id, estimateHandleFractions(record)]));
+  return graph.relations.map((relation) => ({
+    source: relation.source,
+    target: relation.target,
+    sourceYFraction: fractionsByNode.get(relation.source)?.get(relation.sourceHandle),
+  }));
+}
 
 function initialize(dataset: StructDataset, saved: unknown): GraphState {
   const state = restoreGraphState(dataset, saved);
   const graph = getVisibleGraph(dataset, state);
+  const edges = layoutEdges(graph);
   if (!Object.keys(state.positions).length) {
-    state.positions = autoLayout(graph.nodes.map((record) => ({ id: record.id, width: 340, height: estimateRecordHeight(record) })), graph.relations);
+    state.positions = autoLayout(graph.nodes.map((record) => ({ id: record.id, width: CARD_WIDTH, height: estimateRecordHeight(record) })), edges);
   } else {
-    state.positions = placeNewNodes(graph.structs.map((struct) => struct.id), state.positions, graph.relations);
+    const sizes = Object.fromEntries(graph.nodes.map((record) => [record.id, { width: CARD_WIDTH, height: estimateRecordHeight(record) }]));
+    state.positions = placeNewNodes(graph.structs.map((struct) => struct.id), state.positions, edges, sizes);
   }
   return state;
 }
@@ -100,6 +140,7 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
   onResolve: (entryId: string, response: ResolutionResponse) => StructDataset | undefined;
 }) {
   const { dataset, history } = document;
+  const theme = useThemePalette();
   const [state, setState] = useState(() => initialize(dataset, saved));
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -159,7 +200,7 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
     setCopying(true);
     setCopyFeedback(undefined);
     try {
-      await copyGraphImage(dataset, stateRef.current);
+      await copyGraphImage(dataset, stateRef.current, theme.exportColors);
       setCopyFeedback({ message: 'Image copied. Paste it into a conversation or document.', error: false });
     } catch (error) { setCopyFeedback({ message: clipboardError(error), error: true }); }
     finally { setCopying(false); }
@@ -169,11 +210,11 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
     if (request.entryId !== history.currentId) { failExport(request.exportId, 'The current graph has changed. Export it again.'); return; }
     void (async () => {
       try {
-        const image = graphSvg(dataset, stateRef.current);
+        const image = graphSvg(dataset, stateRef.current, theme.exportColors);
         sendExport(request.exportId, request.format === 'svg' ? image.svg : await graphPng(image));
       } catch (error) { failExport(request.exportId, String(error)); }
     })();
-  }), [dataset, history.currentId]);
+  }), [dataset, history.currentId, theme.exportColors]);
   useEffect(() => graphReady(history.currentId), [history.currentId]);
 
   useEffect(() => { onSave(history.currentId, state); }, [state, history.currentId, onSave]);
@@ -198,8 +239,8 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
       if (next === current) return current;
       const graph = getVisibleGraph(activeDataset, next);
       const ids = graph.structs.map((struct) => struct.id);
-      const sizes = Object.fromEntries(graph.nodes.map((record) => [record.id, measurements[record.id] ?? { width: 340, height: estimateRecordHeight(record) }]));
-      let positions = placeNewNodes(ids, next.positions, graph.relations, sizes);
+      const sizes = Object.fromEntries(graph.nodes.map((record) => [record.id, measurements[record.id] ?? { width: CARD_WIDTH, height: estimateRecordHeight(record) }]));
+      let positions = placeNewNodes(ids, next.positions, layoutEdges(graph), sizes);
       if (!preservePositions) {
         const previous = getVisibleGraph(activeDataset, current).structs.map((struct) => struct.id);
         if (ids.some((id) => !previous.includes(id))) positions = reflowResizedNodes(ids, positions, sizes, previous);
@@ -307,20 +348,61 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
     },
   }));
 
-  const edges: Edge[] = visible.relations.map((relation) => {
-    const color = pointerColor;
+  const handleSelectEdge = useCallback((edgeId: string) => {
+    setSelectedEdge(edgeId);
+    setSelectedNode(null);
+  }, []);
+
+  const edgeLanes = useMemo(() => {
+    const fractionsByNode = new Map(visible.nodes.map((record) => [record.id, estimateHandleFractions(record)]));
+    const heightById = new Map(visible.nodes.map((record) => [record.id, measurements[record.id]?.height ?? estimateRecordHeight(record)]));
+    const widthById = new Map(visible.nodes.map((record) => [record.id, measurements[record.id]?.width ?? CARD_WIDTH]));
+    return computeEdgeLanes(visible.relations.map((relation) => {
+      const fromPos = state.positions[relation.source] ?? { x: 0, y: 0 };
+      const toPos = state.positions[relation.target] ?? { x: 0, y: 0 };
+      const frac = fractionsByNode.get(relation.source)?.get(relation.sourceHandle) ?? 0.5;
+      const fromHeight = heightById.get(relation.source) ?? 480;
+      const fromWidth = widthById.get(relation.source) ?? CARD_WIDTH;
+      return {
+        id: relation.id,
+        source: relation.source,
+        target: relation.target,
+        sourceX: fromPos.x + fromWidth,
+        sourceY: fromPos.y + fromHeight * frac,
+        targetX: toPos.x,
+        targetY: toPos.y + 40,
+      };
+    }));
+  }, [visible, state.positions, measurements]);
+
+  const edges: PointerFlowEdge[] = visible.relations.map((relation) => {
+    const color = theme.pointer;
     const highlighted = selectedEdge === relation.id || relation.source === selectedNode || relation.target === selectedNode;
+    const dimmed = !!selectedNode && !highlighted;
+    const lane = edgeLanes.get(relation.id);
+    const label = `${relation.memberPath.length > 12 ? relation.memberPath.slice(0, 9) + '…' : relation.memberPath} · Pointer`;
     return {
-      id: relation.id, source: relation.source, target: relation.target,
+      id: relation.id,
+      type: 'pointer',
+      source: relation.source,
+      target: relation.target,
       sourceHandle: relation.sourceHandle,
-      targetHandle: 'in', type: 'smoothstep',
-      label: `${relation.memberPath.length > 12 ? relation.memberPath.slice(0, 9) + '…' : relation.memberPath} · Pointer`,
+      targetHandle: 'in',
       ariaLabel: `Pointer type relation from ${relation.memberPath} to ${dataset.structs.find((struct) => struct.id === relation.target)?.name ?? relation.target}`,
-      style: { stroke: color, strokeWidth: highlighted ? 2.5 : 1.6, strokeDasharray: '6 5', opacity: selectedNode && !highlighted ? 0.3 : 1 },
+      style: { stroke: color, strokeWidth: highlighted ? 2.5 : 1.6, strokeDasharray: '6 5', opacity: dimmed ? 0.3 : 1 },
       markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
-      labelStyle: { fill: color, fontSize: 11, fontFamily: 'var(--mono)' },
-      labelBgStyle: { fill: 'var(--canvas)' }, labelBgPadding: [7, 5], labelBgBorderRadius: 4,
-      interactionWidth: 20, deletable: false, selected: selectedEdge === relation.id,
+      interactionWidth: 20,
+      deletable: false,
+      selected: selectedEdge === relation.id,
+      data: {
+        label,
+        color,
+        highlighted,
+        dimmed,
+        centerX: lane?.centerX,
+        labelOffsetY: lane?.labelOffsetY,
+        onSelect: handleSelectEdge,
+      },
     };
   });
 
@@ -347,8 +429,8 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
 
   const arrange = () => {
     const positions = autoLayout(flow.getNodes().map((node) => ({
-      id: node.id, width: node.measured?.width ?? 340, height: node.measured?.height ?? 480,
-    })), visible.relations);
+      id: node.id, width: node.measured?.width ?? CARD_WIDTH, height: node.measured?.height ?? 480,
+    })), layoutEdges(visible));
     setState((current) => ({ ...current, positions: { ...current.positions, ...positions } }));
     window.setTimeout(() => void flow.fitView({ padding: 0.16, duration: 250, maxZoom: 1 }), 50);
   };
@@ -356,7 +438,13 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
   const activeRelation = visible.relations.find((relation) => relation.id === selectedEdge);
   const currentEntry = history.entries[history.index]!;
   const filename = (file?: string) => file?.replaceAll('\\', '/').split('/').at(-1) ?? 'Demo data';
-  const entryLabel = (entry: ReadingHistoryEntry) => `${entry.recordKind} ${entry.name} · ${filename(entry.sourceFile)}${entry.sourceLine ? `:${entry.sourceLine}` : ''} · ${entry.architecture} · ${entry.mode === 'mock' ? 'Demo data' : entry.mode === 'manual' ? 'Manual arguments' : filename(entry.output ?? entry.translationUnit)}${entry.configFingerprint ? ` · CONFIG ${entry.configFingerprint}` : ''}`;
+  const entryLabel = (entry: ReadingHistoryEntry) => [
+    `${entry.recordKind} ${entry.name}`,
+    entry.sourceFile ? `${filename(entry.sourceFile)}${entry.sourceLine ? `:${entry.sourceLine}` : ''}` : undefined,
+    entry.architecture,
+    entry.mode === 'mock' ? 'Demo data' : entry.mode === 'manual' ? 'Manual arguments' : filename(entry.output ?? entry.translationUnit),
+    entry.configFingerprint ? `CONFIG ${entry.configFingerprint}` : undefined,
+  ].filter(Boolean).join(' · ');
   const entryTitle = (entry: ReadingHistoryEntry) => `${entryLabel(entry)}\nSource: ${entry.sourceFile ?? 'Demo data'}\nTranslation unit: ${entry.translationUnit ?? 'None'}${entry.output ? `\nBuild output: ${entry.output}` : ''}`;
   const compilation = dataset.compilation;
   const compilationTitle = compilation && `Compilation context · ${compilation.mode === 'database' ? 'compile_commands.json' : 'Manual arguments'}${compilation.configHeaders?.length ? ' · CONFIG' : ''}`;
@@ -472,7 +560,7 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
         </section>}
       </div>}
       <section className="graph-canvas" aria-label="Structure relationship canvas">
-        <ReactFlow<StructFlowNode> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
+        <ReactFlow<StructFlowNode, PointerFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
           onNodeClick={(_, node) => { setSelectedNode(node.id); setSelectedEdge(null); }}
           onNodeDoubleClick={(event, node) => {
             if (event.target instanceof Element && event.target.closest('button, select, input, .nodrag, .nopan, .embedded-record')) return;
@@ -483,11 +571,11 @@ function StructGraph({ document, saved, indexBuild, onSave, onResolve }: {
           onMoveEnd={(_, viewport) => setState((current) => ({ ...current, viewport }))}
           nodesConnectable={false} deleteKeyCode={null} minZoom={0.15} maxZoom={1.8}
           defaultViewport={initialViewport.current} fitView={!initialViewport.current} fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
-          colorMode="dark" panOnScroll proOptions={{ hideAttribution: false }}>
+          colorMode={theme.colorMode} panOnScroll proOptions={{ hideAttribution: false }}>
           <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--grid)" />
           <Controls showInteractive={false} />
           {showMinimap && <MiniMap pannable zoomable style={{ width: 150, height: 96 }}
-            nodeColor={(node) => node.id === state.rootId ? '#54c5b4' : '#7772a3'} maskColor="var(--minimap-mask)" />}
+            nodeColor={(node) => node.id === state.rootId ? theme.accent : theme.minimapNode} maskColor="var(--minimap-mask)" />}
         </ReactFlow>
         {zen && <button className="exit-zen" autoFocus onClick={() => {
           setZen(false);

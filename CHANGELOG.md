@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.1 — Theme adaptation, export parity, and edge layout polish
+
+- Adapt the graph UI, React Flow color mode, semantic field colors, MiniMap, and
+  exported images automatically to VS Code Light, Dark, and High Contrast themes
+  with WCAG AA contrast.
+- Redesign SVG/PNG export and image copy to match the live canvas: card headers,
+  badges, `Fields / Memory Layout` tabs, proportional storage strips, hatched
+  padding rows, `LOCAL / ROOT` offset tables, semantic field colors, dot-grid
+  background, and smooth orthogonal pointer arrows with pill labels.
+- Order target cards by source field handle order during auto-layout, widen
+  column spacing to `200 px`, stagger parallel pointer edge lanes, and prevent
+  edge label overlap on both the canvas and exported images.
+- Fix narrow-sidebar (`≤ 680 px`) header select overflow, orphan toolbar wrapping,
+  status-bar legend truncation, and VS Code default `<code>` styling interference.
+- Refresh the bilingual READMEs (`README.md` and `README.zh-CN.md`) with concise
+  overviews and updated dark/light preview screenshots.
+
 ## 1.0.0 — First stable release
 
 - Resolve pointer targets that are only forward-declared by searching indexed C

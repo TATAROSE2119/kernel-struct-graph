@@ -1,13 +1,14 @@
 import type { StructDataset } from '../../shared/types';
 import type { GraphState } from './graph/model';
 import { graphSvg, graphPngBlob } from './exportGraph';
+import type { ExportColors, ExportTheme } from './theme';
 
 /** Called directly from a click so the clipboard write keeps user activation. */
-export async function copyGraphImage(dataset: StructDataset, state: GraphState): Promise<void> {
+export async function copyGraphImage(dataset: StructDataset, state: GraphState, theme: ExportTheme | ExportColors = 'dark'): Promise<void> {
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
     throw new Error('Image clipboard is not supported in this environment. Use "Export Image" to save a PNG.');
   }
-  const png = graphPngBlob(graphSvg(dataset, state));
+  const png = graphPngBlob(graphSvg(dataset, state, theme));
   // Some clients deny access before consuming the promised image data.
   // Keep a rejected render from becoming an unhandled rejection in that case.
   void png.catch(() => undefined);

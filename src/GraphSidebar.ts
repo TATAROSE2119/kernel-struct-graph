@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import type { ExtensionMessage, ReadingDocument, SourceLocation, StructDataset, WebviewMessage,
+import type { ExtensionMessage, ReadingDocument, SourceLocation, StructDataset, ThemeKind, WebviewMessage,
   WorkspaceIndexBuildOptions, WorkspaceIndexBuildState } from '../shared/types';
 import type { BackendCommands } from './BackendCommands';
 import { ReadingHistory } from '../shared/ReadingHistory';
@@ -11,6 +11,7 @@ import { mergeResolvedStructs } from '../shared/mergeResolvedStructs';
 export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposable {
   static readonly viewId = 'kernelStructGraph.map';
   private readonly disposables: vscode.Disposable[] = [];
+  private viewDisposables: vscode.Disposable[] = [];
   private disposed = false;
   private view?: vscode.WebviewView;
   private readyEntry?: string;
@@ -103,17 +104,41 @@ export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposab
     if (document) await this.post({ type: 'historyChanged', ...document });
   }
 
+  private activeTheme(): ThemeKind {
+    const kind = vscode.window.activeColorTheme?.kind;
+    if (kind === vscode.ColorThemeKind?.Light) return 'light';
+    if (kind === vscode.ColorThemeKind?.HighContrast) return 'hc-dark';
+    if (kind === vscode.ColorThemeKind?.HighContrastLight) return 'hc-light';
+    return 'dark';
+  }
+
+  private disposeViewListeners(): void {
+    for (const disposable of this.viewDisposables) disposable.dispose();
+    this.viewDisposables = [];
+  }
+
   resolveWebviewView(view: vscode.WebviewView): void {
+    this.disposeViewListeners();
     this.view = view;
     this.readyEntry = undefined;
     view.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview')],
     };
-    this.disposables.push(
-      view.onDidDispose(() => { if (this.view === view) this.view = undefined; }),
+    this.viewDisposables.push(
+      view.onDidDispose(() => {
+        if (this.view === view) {
+          this.view = undefined;
+          this.disposeViewListeners();
+        }
+      }),
       view.webview.onDidReceiveMessage((message: unknown) => void this.receive(message)),
     );
+    if (typeof vscode.window.onDidChangeActiveColorTheme === 'function') {
+      this.viewDisposables.push(vscode.window.onDidChangeActiveColorTheme(() => {
+        void this.post({ type: 'themeChanged', theme: this.activeTheme() });
+      }));
+    }
     view.webview.html = this.html();
   }
 
@@ -223,9 +248,10 @@ export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposab
 
     try {
       const document = this.history.current();
+      const theme = this.activeTheme();
       await this.post(document
-        ? { type: 'dataset', requestId: request.requestId, ...document, indexBuildState: this.indexBuild }
-        : { type: 'empty', requestId: request.requestId });
+        ? { type: 'dataset', requestId: request.requestId, ...document, indexBuildState: this.indexBuild, theme }
+        : { type: 'empty', requestId: request.requestId, theme });
     } catch (error) {
       this.output.appendLine(`Failed to load dataset: ${String(error)}`);
       await this.post({ type: 'error', requestId: request.requestId, message: 'Cannot load structure data. Try again.' });
@@ -271,6 +297,7 @@ export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposab
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.disposeViewListeners();
     for (const disposable of this.disposables) disposable.dispose();
     this.view = undefined;
   }

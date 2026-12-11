@@ -101,7 +101,10 @@ async function createHost(page: Page | undefined, sourceFile?: string, trusted =
         return { uri: file, isDirty: false, languageId: 'c', getText: () => content };
       },
     },
+    ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
     window: {
+      activeColorTheme: { kind: 2 },
+      onDidChangeActiveColorTheme: () => disposable(),
       activeTextEditor: document ? { document, get selection() { return editorSelection(); } } : undefined,
       createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
       createWebviewPanel: () => { panels++; throw new Error('Struct Map must use the sidebar view'); },

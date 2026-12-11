@@ -191,6 +191,8 @@ export interface WorkspaceIndexBuildOptions {
   relationships: boolean;
 }
 
+export type ThemeKind = 'dark' | 'light' | 'hc-dark' | 'hc-light';
+
 export interface WorkspaceIndexBuildState {
   running: boolean;
   message?: string;
@@ -214,10 +216,11 @@ export type WebviewMessage =
 
 export type ExtensionMessage =
   | { type: 'exportRequested'; entryId: string; exportId: string; format: 'png' | 'svg' }
-  | { type: 'empty'; requestId: string }
-  | ({ type: 'dataset'; requestId: string; indexBuildState?: WorkspaceIndexBuildState } & ReadingDocument)
+  | { type: 'empty'; requestId: string; theme?: ThemeKind }
+  | ({ type: 'dataset'; requestId: string; indexBuildState?: WorkspaceIndexBuildState; theme?: ThemeKind } & ReadingDocument)
   | ({ type: 'historyChanged' } & ReadingDocument)
   | ({ type: 'workspaceIndexBuildState' } & WorkspaceIndexBuildState)
+  | { type: 'themeChanged'; theme: ThemeKind }
   | { type: 'incompleteResolved'; requestId: string; structId: string; struct?: StructInfo;
       extraStructs?: StructInfo[]; message?: string; revision?: number }
   | { type: 'error'; requestId: string; message: string };

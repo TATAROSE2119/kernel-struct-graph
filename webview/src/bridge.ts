@@ -1,5 +1,5 @@
 import { mockDataset } from '../../shared/mockData';
-import type { ExtensionMessage, ReadingDocument, WebviewMessage, WorkspaceIndexBuildOptions, WorkspaceIndexBuildState } from '../../shared/types';
+import type { ExtensionMessage, ReadingDocument, ThemeKind, WebviewMessage, WorkspaceIndexBuildOptions, WorkspaceIndexBuildState } from '../../shared/types';
 import { ReadingHistory } from '../../shared/ReadingHistory';
 
 interface VsCodeApi {
@@ -13,13 +13,15 @@ declare global {
 }
 
 // Acquire the VS Code API exactly once; never expose it on window.
-const api = window.acquireVsCodeApi?.();
+const api = typeof window !== 'undefined' ? window.acquireVsCodeApi?.() : undefined;
 export const hasWorkspaceIndexActions = !!api;
 let previewId = 0;
 const preview = api ? undefined : new ReadingHistory('browser-preview', () => `preview:${previewId++}`);
 preview?.open(mockDataset);
 const documentListeners = new Set<(document: ReadingDocument) => void>();
 const indexBuildListeners = new Set<(state: WorkspaceIndexBuildState) => void>();
+const themeListeners = new Set<(theme: ThemeKind) => void>();
+let lastHostTheme: ThemeKind | undefined;
 type ExportRequest = Extract<ExtensionMessage, { type: 'exportRequested' }>;
 const exportListeners = new Set<(request: ExportRequest) => void>();
 type LoadResponse = Extract<ExtensionMessage, { type: 'dataset' | 'empty' }>;
@@ -30,7 +32,7 @@ const pending = new Map<string, {
 }>();
 const pendingResolutions = new Map<string, (message: ResolutionResponse) => void>();
 
-window.addEventListener('message', (event: MessageEvent<ExtensionMessage>) => {
+if (typeof window !== 'undefined') window.addEventListener('message', (event: MessageEvent<ExtensionMessage>) => {
   const message = event.data;
   if (!message) return;
   if (message.type === 'exportRequested') {
@@ -43,6 +45,11 @@ window.addEventListener('message', (event: MessageEvent<ExtensionMessage>) => {
   }
   if (message.type === 'workspaceIndexBuildState') {
     for (const listener of indexBuildListeners) listener(message);
+    return;
+  }
+  if (message.type === 'themeChanged') {
+    lastHostTheme = message.theme;
+    for (const listener of themeListeners) listener(message.theme);
     return;
   }
   if (message.type === 'incompleteResolved') {
@@ -71,6 +78,10 @@ export async function loadDocument(): Promise<ReadingDocument | undefined> {
     });
     api.postMessage({ type: 'loadDataset', requestId });
   });
+  if (result.theme) {
+    lastHostTheme = result.theme;
+    for (const listener of themeListeners) listener(result.theme);
+  }
   if (result.type !== 'dataset') return;
   if (result.indexBuildState) for (const listener of indexBuildListeners) listener(result.indexBuildState);
   return { dataset: result.dataset, history: result.history };
@@ -118,6 +129,12 @@ export function listWorkspaceConflicts(entryId: string): void {
 export function onWorkspaceIndexBuild(listener: (state: WorkspaceIndexBuildState) => void): () => void {
   indexBuildListeners.add(listener);
   return () => { indexBuildListeners.delete(listener); };
+}
+
+export function onThemeChanged(listener: (theme: ThemeKind) => void): () => void {
+  themeListeners.add(listener);
+  if (lastHostTheme) listener(lastHostTheme);
+  return () => { themeListeners.delete(listener); };
 }
 
 export function resolveIncompleteType(structId: string, structName: string, layoutDigest?: string): Promise<ResolutionResponse> {

@@ -69,4 +69,24 @@ describe('portable graph image export', () => {
     expect(image.svg.match(/font-size="12" text-anchor="start"/g)!.length).toBeGreaterThan(1);
     expect(image.svg).not.toContain('53" fill="#9faec1" font-size="12" text-anchor="start">' + dataset.architecture);
   });
+
+  it('supports high-contrast light theme SVG export matching canvas layout details', () => {
+    const state = createGraphState(mockDataset);
+    state.views[mockDataset.rootId] = 'layout';
+    state.views[embeddedOccurrenceId(mockDataset.rootId, 'driver')] = 'layout';
+    const image = graphSvg(mockDataset, state, 'light');
+    expect(image.svg).toContain('fill="#f6f8fa"');
+    expect(image.svg).toContain('fill="#ffffff"');
+    expect(image.svg).toContain('stroke="#5b4bc4"');
+    expect(image.svg).toContain('fill="#945b04"');
+    expect(image.svg).toContain('ROOT TYPE');
+    expect(image.svg).toContain('POINTER TARGET TYPE');
+    expect(image.svg).toContain('Storage range');
+    expect(image.svg).toContain('url(#pad-row)');
+    expect(image.svg).toContain('url(#pad-strip)');
+    expect(image.svg).toContain('End of record');
+    expect(image.svg).toContain('Padding within this type');
+    expect(image.svg).toContain('driver.bus · Pointer');
+    expect(image.svg).toContain('url(#canvas-grid)');
+  });
 });
