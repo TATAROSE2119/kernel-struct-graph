@@ -44,6 +44,17 @@ export class ReadingHistory {
     return this.move(this.entries.findIndex((entry) => entry.info.id === entryId));
   }
 
+  patchCurrentDataset(updater: (dataset: StructDataset) => StructDataset): ReadingDocument | undefined {
+    const entry = this.entries[this.index];
+    if (!entry) return;
+    const dataset = updater(entry.dataset);
+    if (dataset !== entry.dataset) {
+      entry.dataset = dataset;
+      this.revision++;
+    }
+    return this.current();
+  }
+
   private move(index: number): ReadingDocument | undefined {
     if (index === this.index || index < 0 || index >= this.entries.length) return;
     this.index = index;

@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import * as vscode from 'vscode';
 import type { StructDataset } from '../shared/types';

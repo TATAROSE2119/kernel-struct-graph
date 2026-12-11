@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ClangParser, type ClangRequest } from '../../src/ClangParser';
 import { CompilationDatabaseReader, normalizeCompileEntry } from '../../src/CompilationDatabase';
+import { deviceModelHeader } from '../fixtures/compileDatabaseExample';
 
 const local = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
 const python = process.env.KSG_PYTHON || (existsSync(local) ? local : 'python3');
@@ -27,8 +28,9 @@ describe('real Python/libclang subprocess bridge', () => {
     await writeFile(join(include, 'board.h'), 'struct board { char tag; void *pointer; };');
     await writeFile(join(builtin, 'stddef.h'), '#error GCC builtin header must not reach Clang');
     await writeFile(compiler, `#!/usr/bin/env node
-if (process.argv.includes('-print-file-name=include')) console.log(${JSON.stringify(builtin)});
-else console.error(${JSON.stringify('Target: arm-none-linux-gnueabi\n#include <...> search starts here:\n ' + builtin + '\n ' + include + '\nEnd of search list.')});
+const { writeSync } = require('node:fs');
+if (process.argv.includes('-print-file-name=include')) writeSync(1, ${JSON.stringify(builtin + '\n')});
+else writeSync(2, ${JSON.stringify('Target: arm-none-linux-gnueabi\n#include <...> search starts here:\n ' + builtin + '\n ' + include + '\nEnd of search list.\n')});
 `, { mode: 0o755 });
     const input = request('#include <stddef.h>\n#include <board.h>\nstruct root { struct board value; size_t length; };');
     const entry = { index: 0, file: input.filePath, directory, arguments: [compiler, '-mapcs', '-mcpu=cortex-a8', '-mabi=aapcs-linux', '-c', input.filePath] };
@@ -214,12 +216,11 @@ else console.error(${JSON.stringify('Target: arm-none-linux-gnueabi\n#include <.
   it('uses a database working directory, generated CONFIG and selected target for a header', async () => {
     const databaseFile = resolve('examples/compile_database/build/compile_commands.json');
     const db = await new CompilationDatabaseReader().read(databaseFile);
-    const file = resolve('examples/compile_database/include/device_model.h');
     const { readFile } = await import('node:fs/promises');
     const parser = new ClangParser(python, script);
     const parseEntry = async (index: number) => {
       const normalized = await normalizeCompileEntry(db, db.entries[index]!);
-      return parser.parse({ filePath: file, content: await readFile(file, 'utf8'), translationUnit: db.entries[index]!.file,
+      return parser.parse({ filePath: deviceModelHeader, content: await readFile(deviceModelHeader, 'utf8'), translationUnit: db.entries[index]!.file,
         cwd: normalized.context.directory, arguments: normalized.arguments, compilation: normalized.context,
         clangPath: 'clang', unsavedFiles: [] });
     };

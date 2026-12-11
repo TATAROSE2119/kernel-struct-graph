@@ -1,5 +1,5 @@
 import { mockDataset } from '../../shared/mockData';
-import type { ExtensionMessage, ReadingDocument, WebviewMessage } from '../../shared/types';
+import type { ExtensionMessage, ReadingDocument, WebviewMessage, WorkspaceIndexBuildOptions, WorkspaceIndexBuildState } from '../../shared/types';
 import { ReadingHistory } from '../../shared/ReadingHistory';
 
 interface VsCodeApi {
@@ -14,17 +14,21 @@ declare global {
 
 // Acquire the VS Code API exactly once; never expose it on window.
 const api = window.acquireVsCodeApi?.();
+export const hasWorkspaceIndexActions = !!api;
 let previewId = 0;
 const preview = api ? undefined : new ReadingHistory('browser-preview', () => `preview:${previewId++}`);
 preview?.open(mockDataset);
 const documentListeners = new Set<(document: ReadingDocument) => void>();
+const indexBuildListeners = new Set<(state: WorkspaceIndexBuildState) => void>();
 type ExportRequest = Extract<ExtensionMessage, { type: 'exportRequested' }>;
 const exportListeners = new Set<(request: ExportRequest) => void>();
 type LoadResponse = Extract<ExtensionMessage, { type: 'dataset' | 'empty' }>;
+export type ResolutionResponse = Extract<ExtensionMessage, { type: 'incompleteResolved' }>;
 const pending = new Map<string, {
   resolve: (message: LoadResponse) => void;
   reject: (error: Error) => void;
 }>();
+const pendingResolutions = new Map<string, (message: ResolutionResponse) => void>();
 
 window.addEventListener('message', (event: MessageEvent<ExtensionMessage>) => {
   const message = event.data;
@@ -35,6 +39,14 @@ window.addEventListener('message', (event: MessageEvent<ExtensionMessage>) => {
   }
   if (message.type === 'historyChanged') {
     for (const listener of documentListeners) listener(message);
+    return;
+  }
+  if (message.type === 'workspaceIndexBuildState') {
+    for (const listener of indexBuildListeners) listener(message);
+    return;
+  }
+  if (message.type === 'incompleteResolved') {
+    pendingResolutions.get(message.requestId)?.(message);
     return;
   }
   if (message.type !== 'dataset' && message.type !== 'empty' && message.type !== 'error') return;
@@ -59,7 +71,9 @@ export async function loadDocument(): Promise<ReadingDocument | undefined> {
     });
     api.postMessage({ type: 'loadDataset', requestId });
   });
-  return result.type === 'dataset' ? { dataset: result.dataset, history: result.history } : undefined;
+  if (result.type !== 'dataset') return;
+  if (result.indexBuildState) for (const listener of indexBuildListeners) listener(result.indexBuildState);
+  return { dataset: result.dataset, history: result.history };
 }
 
 export function onDocumentChanged(listener: (document: ReadingDocument) => void): () => void {
@@ -87,6 +101,42 @@ export function openRoot(structId: string): void {
 
 export function openSource(structId: string, fieldId?: string): void {
   api?.postMessage({ type: 'openSource', structId, fieldId });
+}
+
+export function openSourceLocation(file: string, line: number, column?: number): void {
+  api?.postMessage({ type: 'openSourceLocation', file, line, column });
+}
+
+export function buildWorkspaceIndex(entryId: string, options: WorkspaceIndexBuildOptions): void {
+  api?.postMessage({ type: 'buildWorkspaceIndex', entryId, ...options });
+}
+
+export function listWorkspaceConflicts(entryId: string): void {
+  api?.postMessage({ type: 'listWorkspaceConflicts', entryId });
+}
+
+export function onWorkspaceIndexBuild(listener: (state: WorkspaceIndexBuildState) => void): () => void {
+  indexBuildListeners.add(listener);
+  return () => { indexBuildListeners.delete(listener); };
+}
+
+export function resolveIncompleteType(structId: string, structName: string, layoutDigest?: string): Promise<ResolutionResponse> {
+  const requestId = crypto.randomUUID();
+  const request = { type: 'resolveIncomplete' as const, requestId, structId, structName, layoutDigest };
+  const failure = (message: string): ResolutionResponse => ({ type: 'incompleteResolved', requestId, structId, message });
+  if (!api) return Promise.resolve(failure('The Workspace Struct Index is unavailable in this preview.'));
+  return new Promise((resolve) => {
+    const finish = (message: ResolutionResponse) => {
+      if (message.structId !== structId) return;
+      window.clearTimeout(timer);
+      pendingResolutions.delete(requestId);
+      resolve(message);
+    };
+    const timer = window.setTimeout(() => finish(failure('Workspace index resolution timed out. Try again.')), 35_000);
+    pendingResolutions.set(requestId, finish);
+    try { api.postMessage(request); }
+    catch { finish(failure('Cannot contact the Workspace Struct Index. Try again.')); }
+  });
 }
 
 export function requestExport(entryId: string): void { api?.postMessage({ type: 'requestExport', entryId }); }

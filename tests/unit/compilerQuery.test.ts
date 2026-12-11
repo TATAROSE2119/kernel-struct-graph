@@ -15,12 +15,12 @@ beforeEach(async () => {
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(marker)}, JSON.stringify(args) + '\\n');
-if (args.includes('-print-file-name=include')) console.log(${JSON.stringify(builtin)});
+if (args.includes('-print-file-name=include')) fs.writeSync(1, ${JSON.stringify(builtin + '\n')});
 else {
   const index = args.indexOf('--sysroot');
   const sysroot = index >= 0 ? args[index + 1] : 'default';
-  console.error('Target: arm-none-linux-gnueabi');
-  if (!args.includes('-nostdinc')) console.error('#include <...> search starts here:\\n ' + ${JSON.stringify(builtin)} + '\\n ' + ${JSON.stringify(root)} + '/' + sysroot + '/include\\nEnd of search list.');
+  fs.writeSync(2, 'Target: arm-none-linux-gnueabi\\n');
+  if (!args.includes('-nostdinc')) fs.writeSync(2, '#include <...> search starts here:\\n ' + ${JSON.stringify(builtin)} + '\\n ' + ${JSON.stringify(root)} + '/' + sysroot + '/include\\nEnd of search list.\\n');
 }
 `, { mode: 0o755 });
 });
@@ -82,9 +82,9 @@ describe('trusted compiler defaults', () => {
   });
 
   it('fails on malformed or failed queries and retries after the driver is repaired', async () => {
-    await writeFile(compiler, '#!/usr/bin/env node\nconsole.error("toolchain broken"); process.exit(2);\n', { mode: 0o755 });
+    await writeFile(compiler, '#!/usr/bin/env node\nrequire("node:fs").writeSync(2, "toolchain broken\\n"); process.exit(2);\n', { mode: 0o755 });
     await expect(queryCompiler(compiler, [], root, [compiler])).rejects.toThrow('toolchain broken');
-    await writeFile(compiler, '#!/usr/bin/env node\nconsole.error("Target: arm-none-linux-gnueabi");\n', { mode: 0o755 });
+    await writeFile(compiler, '#!/usr/bin/env node\nrequire("node:fs").writeSync(2, "Target: arm-none-linux-gnueabi\\n");\n', { mode: 0o755 });
     await expect(queryCompiler(compiler, [], root, [compiler])).rejects.toThrow('include search list');
   });
 });

@@ -42,6 +42,40 @@ def known_bits(byte_count):
     return byte_count * 8 if byte_count >= 0 else None
 
 
+def compute_layout_digest(record, records_by_id=None):
+    if record.get("incomplete"):
+        return None
+
+    records_by_id = records_by_id or {}
+
+    def fields_at(owner, base_offset, ancestors):
+        for field in owner.get("fields", []):
+            offset = field.get("offsetBits")
+            absolute = base_offset + offset if base_offset is not None and offset is not None else None
+            target_id = field.get("targetStructId")
+            target = records_by_id.get(target_id)
+            if (field["name"].startswith("<anonymous ") and field.get("relationKind") == "embedded"
+                    and target and not target.get("incomplete") and target_id not in ancestors):
+                yield from fields_at(target, absolute, ancestors | {target_id})
+                continue
+            spelling = field.get("canonicalType") or field["type"]
+            # Clang includes source coordinates in spellings for unnamed types.
+            spelling = re.sub(r"(\((?:anonymous|unnamed)[^()]*?) at [^\n]*?:\d+:\d+\)", r"\1)", spelling)
+            yield {"name": field["name"], "canonicalType": spelling,
+                   "offsetBytes": absolute // 8 if absolute is not None else None,
+                   "bitOffset": absolute % 8 if absolute is not None else None,
+                   "bitWidth": field.get("sizeBits")}
+
+    def bytes_from_bits(key):
+        bits = record.get(key)
+        return bits // 8 if bits is not None else None
+
+    payload = {"kind": record.get("recordKind"), "sizeBytes": bytes_from_bits("sizeBits"),
+               "alignBytes": bytes_from_bits("alignBits"),
+               "fields": list(fields_at(record, 0, {record.get("id")}))}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
+
+
 def checked_diagnostics(c, tu):
     severity = {c.Diagnostic.Note: "note", c.Diagnostic.Warning: "warning",
                 c.Diagnostic.Error: "error", c.Diagnostic.Fatal: "fatal"}
@@ -180,7 +214,7 @@ def analyze(request, session=None):
             cursor = stack.pop()
             if cursor.location.is_in_system_header and (not cursor.location.file or canonical_path(cursor.location.file.name) != file_path):
                 continue
-            if cursor.kind in record_kinds and cursor.is_definition():
+            if cursor.kind in record_kinds:
                 add_record(cursor)
             elif cursor.kind == c.CursorKind.FUNCTION_DECL and cursor.location.file and canonical_path(cursor.location.file.name) in (file_path, canonical_path(translation_unit)):
                 functions.append({'usr': cursor.get_usr(), 'name': cursor.spelling, 'source': location(cursor), 'definition': function_definition(cursor)})
@@ -376,6 +410,9 @@ def analyze(request, session=None):
         diagnostics.append({'severity': 'note', 'message':
             'Compiler defaults were not queried: this compiler is not listed in kernelStructGraph.queryDrivers.'})
     output.extend(describe_records())
+    records_by_id = {item["id"]: item for item in output}
+    output = [{**item, "layoutDigest": compute_layout_digest(item, records_by_id)}
+              if not item.get("incomplete") else item for item in output]
 
     output.sort(key=lambda item: ((item.get("source") or {}).get("file") != file_path,
                                  (item.get("source") or {}).get("file", ""),

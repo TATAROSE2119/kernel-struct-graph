@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'parser'))
-from clang_parser import analyze, ParseError
+from clang_parser import analyze, compute_layout_digest, ParseError
 from analysis_session import AnalysisSession
 
 
@@ -101,6 +102,43 @@ class ClangParserTests(unittest.TestCase):
         self.assertTrue(records['opaque']['incomplete'])
         self.assertNotIn('sizeBits', records['opaque'])
         self.assertNotIn('alignBits', records['opaque'])
+        self.assertNotIn('layoutDigest', records['opaque'])
+
+    def test_layout_digest_ignores_comments_source_coordinates_and_typedef_spelling(self):
+        definition = 'struct root { int value; struct { char c; } named; };'
+        first = self.records(self.parse(definition))['root']
+        self.file = self.root / 'other.c'
+        second = self.records(self.parse('/* Another TU */\n\ntypedef int number;\n'
+                                         + definition.replace('int value', 'number value')))['root']
+        self.assertNotEqual(first['source'], second['source'])
+        self.assertRegex(first['layoutDigest'], r'^[0-9a-f]{16}$')
+        self.assertEqual(first['layoutDigest'], second['layoutDigest'])
+
+    def test_layout_digest_flattens_nested_anonymous_records_with_absolute_bit_offsets(self):
+        record = self.records(self.parse('''
+            struct outer {
+                char tag;
+                union { struct { unsigned a:3; unsigned b:3; }; unsigned raw; };
+            };
+        '''))['outer']
+        fields = [('tag', 'char', 0, 0, 8), ('a', 'unsigned int', 4, 0, 3),
+                  ('b', 'unsigned int', 4, 3, 3), ('raw', 'unsigned int', 4, 0, 32)]
+        payload = {'kind': 'struct', 'sizeBytes': 8, 'alignBytes': 4,
+                   'fields': [dict(zip(('name', 'canonicalType', 'offsetBytes', 'bitOffset', 'bitWidth'), row))
+                              for row in fields]}
+        expected = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()[:16]
+        self.assertEqual(record['layoutDigest'], expected)
+        renamed = self.records(self.parse('struct outer { char tag; union { struct { unsigned a:3; unsigned c:3; }; unsigned raw; }; };'))['outer']
+        self.assertNotEqual(record['layoutDigest'], renamed['layoutDigest'])
+
+    def test_layout_digest_handles_cycles_without_mutating_records(self):
+        record = {'id': 'cycle', 'recordKind': 'struct', 'sizeBits': 32, 'alignBits': 32,
+                  'fields': [{'name': '<anonymous field 1>', 'type': 'struct cycle', 'relationKind': 'embedded',
+                              'targetStructId': 'cycle', 'offsetBits': 0, 'sizeBits': 32}]}
+        snapshot = json.dumps(record, sort_keys=True)
+        self.assertEqual(compute_layout_digest(record, {'cycle': record}), compute_layout_digest(record))
+        self.assertEqual(json.dumps(record, sort_keys=True), snapshot)
+        self.assertIsNone(compute_layout_digest({**record, 'incomplete': True}, {'cycle': record}))
 
     def test_target_abi_changes_pointer_size_and_dataset_identity(self):
         source = 'struct target { char tag; void *pointer; };'
@@ -109,6 +147,7 @@ class ClangParserTests(unittest.TestCase):
         self.assertEqual(self.records(narrow)['target']['fields'][1]['sizeBits'], 32)
         self.assertEqual(self.records(wide)['target']['fields'][1]['sizeBits'], 64)
         self.assertNotEqual(narrow['dataset']['id'], wide['dataset']['id'])
+        self.assertNotEqual(self.records(narrow)['target']['layoutDigest'], self.records(wide)['target']['layoutDigest'])
         self.assertIn('i386', narrow['dataset']['architecture'])
 
     def test_standard_headers_are_found_via_driver_resource_directory(self):

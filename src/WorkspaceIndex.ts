@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { ClangParser, ClangRequest, ServiceStats } from './ClangParser';
-import type { StructInfo } from '../shared/types';
+import type { CompilationContext, IndexedStructGroup, StructInfo } from '../shared/types';
 import { CompilationDatabaseReader, normalizeCompileEntry, type CompileDatabase, type CompileEntry } from './CompilationDatabase';
 
 export const kernelCorpus = [
@@ -20,6 +20,7 @@ export interface IndexSummary {
   error?: string; diagnostics?: unknown[]; missingTypes?: string[];
   expectedTypes?: { name: string; found: boolean; sizeBits?: number; fields: number }[];
   analysis?: boolean;
+  activeDefines?: string[]; configFingerprint?: string; indexedAt?: number;
 }
 export interface IndexReport {
   database: string; indexPath: string; mode: 'representative' | 'all'; relationships: boolean;
@@ -27,6 +28,20 @@ export interface IndexReport {
   missingScenarios: string[]; elapsedMs: number; results: (IndexSummary & { stats?: ServiceStats })[];
 }
 export interface IndexRuntime { clangPath: string; libclangPath?: string; extraArguments: string[]; queryDrivers?: string[]; removeArgs?: string[] }
+interface IndexCoverage { freshContexts: number; staleContexts: number; relationshipContexts: number; traversalLimited: boolean }
+export interface IndexConflicts {
+  ok: true; results: IndexedStructGroup[]; coverage: IndexCoverage; limit: number; possiblyTruncated: boolean;
+}
+export interface ResolveIndexQuery {
+  name?: string; usr?: string; recordKind?: StructInfo['recordKind']; layoutDigest?: string;
+  anonymousScope?: string;
+  architecture?: string; currentTu?: string; configFingerprint?: string; compileArgs?: string[];
+  configHeaders?: CompilationContext['configHeaders'];
+}
+export interface IndexResolution {
+  ok: true; resolved: StructInfo | null; extraStructs: StructInfo[]; group: IndexedStructGroup | null;
+  coverage: IndexCoverage; contextKey?: string;
+}
 
 export class WorkspaceIndex {
   private readonly reader = new CompilationDatabaseReader();
@@ -83,6 +98,14 @@ export class WorkspaceIndex {
 
   async query(kind: 'types' | 'reverse' | 'relations' | 'flows' | 'functions', values: { name?: string; usr?: string; member?: string; limit?: number; variantId?: string } = {}): Promise<any> {
     return this.parser.request('queryIndex', { indexPath: this.indexPath, kind, ...values });
+  }
+
+  listConflicts(values: { onlyConflicts?: boolean; name?: string; names?: string[]; offset?: number; limit?: number } = {}): Promise<IndexConflicts> {
+    return this.parser.request('queryIndex', { indexPath: this.indexPath, kind: 'conflicts', ...values });
+  }
+
+  resolveIncompleteType(values: ResolveIndexQuery): Promise<IndexResolution> {
+    return this.parser.request('queryIndex', { indexPath: this.indexPath, kind: 'resolve', ...values });
   }
 
   async verifyLayouts(): Promise<any> {

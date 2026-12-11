@@ -41,6 +41,43 @@ export type StructSelection =
   | { status: 'resolved'; structId: string; spelling: string; type: string; source?: SourceLocation }
   | { status: 'unresolved' | 'not-record' | 'incomplete'; message: string; type?: string };
 
+export interface ResolvedOrigin {
+  kind: 'workspace-index';
+  sourceTu: string;
+  headerFile: string;
+  configFingerprint?: string;
+  candidateCount: number;
+}
+
+export interface StructVariantOccurrence {
+  tuPath: string;
+  definedAt?: SourceLocation;
+  configFingerprint?: string;
+  architecture: string;
+  contextKey: string;
+  activeDefines?: string[];
+}
+
+export interface StructLayoutVariant {
+  layoutDigest: string;
+  variantId: string;
+  recordKind: 'struct' | 'union';
+  sizeBits?: number;
+  alignBits?: number;
+  sizeBytes?: number;
+  alignBytes?: number;
+  fields: StructField[];
+  source?: SourceLocation;
+  occurrences: StructVariantOccurrence[];
+}
+
+export interface IndexedStructGroup {
+  name: string;
+  anonymousScope?: string;
+  hasConflict: boolean;
+  variants: StructLayoutVariant[];
+}
+
 export interface StructInfo {
   id: string;
   name: string;
@@ -52,6 +89,11 @@ export interface StructInfo {
   source?: SourceLocation;
   aliases?: string[];
   incomplete?: boolean;
+  layoutDigest?: string;
+  resolvedOrigin?: ResolvedOrigin;
+  layoutVariants?: StructLayoutVariant[];
+  hasConflict?: boolean;
+  indexCandidateCount?: number;
 }
 
 export interface StructDataset {
@@ -70,6 +112,7 @@ export interface StructDataset {
   compilation?: CompilationContext;
   functions?: { usr: string; name: string; source?: SourceLocation; definition: boolean }[];
   analysis?: KernelAnalysis;
+  indexAvailable?: boolean;
 }
 
 export interface AnalysisEvidence {
@@ -143,6 +186,17 @@ export interface ReadingDocument {
   history: ReadingHistorySnapshot;
 }
 
+export interface WorkspaceIndexBuildOptions {
+  all: boolean;
+  relationships: boolean;
+}
+
+export interface WorkspaceIndexBuildState {
+  running: boolean;
+  message?: string;
+  error?: boolean;
+}
+
 export type WebviewMessage =
   | { type: 'requestExport'; entryId: string }
   | { type: 'saveExport'; exportId: string; data: string }
@@ -152,11 +206,18 @@ export type WebviewMessage =
   | { type: 'navigateHistory'; direction: 'back' | 'forward' }
   | { type: 'goToHistory'; entryId: string }
   | { type: 'openRoot'; structId: string }
-  | { type: 'openSource'; structId: string; fieldId?: string };
+  | { type: 'openSource'; structId: string; fieldId?: string }
+  | { type: 'openSourceLocation'; file: string; line: number; column?: number }
+  | ({ type: 'buildWorkspaceIndex'; entryId: string } & WorkspaceIndexBuildOptions)
+  | { type: 'listWorkspaceConflicts'; entryId: string }
+  | { type: 'resolveIncomplete'; requestId: string; structId: string; structName: string; layoutDigest?: string };
 
 export type ExtensionMessage =
   | { type: 'exportRequested'; entryId: string; exportId: string; format: 'png' | 'svg' }
   | { type: 'empty'; requestId: string }
-  | ({ type: 'dataset'; requestId: string } & ReadingDocument)
+  | ({ type: 'dataset'; requestId: string; indexBuildState?: WorkspaceIndexBuildState } & ReadingDocument)
   | ({ type: 'historyChanged' } & ReadingDocument)
+  | ({ type: 'workspaceIndexBuildState' } & WorkspaceIndexBuildState)
+  | { type: 'incompleteResolved'; requestId: string; structId: string; struct?: StructInfo;
+      extraStructs?: StructInfo[]; message?: string; revision?: number }
   | { type: 'error'; requestId: string; message: string };

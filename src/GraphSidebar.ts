@@ -2,8 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import type { ExtensionMessage, ReadingDocument, StructDataset, WebviewMessage } from '../shared/types';
+import type { ExtensionMessage, ReadingDocument, SourceLocation, StructDataset, WebviewMessage,
+  WorkspaceIndexBuildOptions, WorkspaceIndexBuildState } from '../shared/types';
+import type { BackendCommands } from './BackendCommands';
 import { ReadingHistory } from '../shared/ReadingHistory';
+import { mergeResolvedStructs } from '../shared/mergeResolvedStructs';
 
 export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposable {
   static readonly viewId = 'kernelStructGraph.map';
@@ -13,11 +16,13 @@ export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposab
   private readyEntry?: string;
   private waitingExport = false;
   private pendingExport?: { id: string; entryId: string; format: 'png' | 'svg'; uri: vscode.Uri };
+  private indexBuild: WorkspaceIndexBuildState = { running: false };
   private readonly history = new ReadingHistory(randomBytes(12).toString('hex'), () => randomBytes(12).toString('hex'));
 
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly output: vscode.OutputChannel,
+    private readonly backend: Pick<BackendCommands, 'resolveIncompleteType' | 'build' | 'enrichDataset' | 'listConflicts'>,
   ) {}
 
   currentDataset(): StructDataset | undefined { return this.history.current()?.dataset; }
@@ -51,6 +56,42 @@ export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposab
     this.view?.show(true);
   }
 
+  async buildWorkspaceIndex(validation = false, options?: WorkspaceIndexBuildOptions): Promise<void> {
+    if (this.indexBuild.running) return;
+    const active = options && this.currentDataset();
+    const dataset = active?.dataSource === 'clang' ? active : undefined;
+    this.indexBuild = { running: true, message: validation ? 'Validating the kernel backend…' : 'Building the workspace index…' };
+    let result: WorkspaceIndexBuildState = { running: false };
+    try {
+      await this.post({ type: 'workspaceIndexBuildState', ...this.indexBuild });
+      if (options && !vscode.workspace.isTrusted) throw new Error('Trust the workspace before running local analysis.');
+      const report = await this.backend.build(validation, options, dataset);
+      if (report && !validation) {
+        if (report.passed + report.cached > 0) await this.refreshDataset();
+        result = { running: false, error: !report.cancelled && report.passed + report.cached === 0,
+          message: report.total === 0 ? 'No C translation units were found in compile_commands.json.'
+            : `${report.cancelled ? 'Index build cancelled.' : 'Index build complete.'} ${report.passed} indexed · ${report.cached} cached · ${report.failed} failed.` };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      result = { running: false, error: true, message };
+      if (!options) void vscode.window.showErrorMessage(message);
+    } finally {
+      this.indexBuild = result;
+      await this.post({ type: 'workspaceIndexBuildState', ...this.indexBuild });
+    }
+  }
+
+  private async refreshDataset(): Promise<void> {
+    const entry = this.history.current();
+    if (entry?.dataset.dataSource !== 'clang') return;
+    const dataset = await this.backend.enrichDataset(entry.dataset);
+    const current = this.history.current();
+    if (dataset !== entry.dataset && current?.history.currentId === entry.history.currentId && current.dataset === entry.dataset) {
+      await this.publish(this.history.patchCurrentDataset(() => dataset));
+    }
+  }
+
   async navigate(direction: 'back' | 'forward'): Promise<void> {
     const document = this.history.navigate(direction);
     if (!document) return;
@@ -79,13 +120,24 @@ export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposab
   private async receive(message: unknown): Promise<void> {
     if (typeof message !== 'object' || message === null) return;
     const request = message as Partial<WebviewMessage>;
-    if (request.type === 'ready' && request.entryId === this.history.current()?.history.currentId) {
+    if (request.type === 'ready' && typeof request.entryId === 'string' && request.entryId === this.history.current()?.history.currentId) {
       this.readyEntry = request.entryId;
       if (this.waitingExport) { this.waitingExport = false; await this.requestExport(); }
       return;
     }
     if (request.type === 'requestExport' && request.entryId === this.history.current()?.history.currentId) {
       await this.requestExport(); return;
+    }
+    if (request.type === 'buildWorkspaceIndex' && typeof request.entryId === 'string'
+        && request.entryId === this.history.current()?.history.currentId
+        && typeof request.all === 'boolean' && typeof request.relationships === 'boolean') {
+      await this.buildWorkspaceIndex(false, { all: request.all, relationships: request.relationships });
+      return;
+    }
+    if (request.type === 'listWorkspaceConflicts' && typeof request.entryId === 'string'
+        && request.entryId === this.history.current()?.history.currentId && !this.indexBuild.running) {
+      await this.backend.listConflicts();
+      return;
     }
     if (request.type === 'saveExport' || request.type === 'exportFailed') {
       const pending = this.pendingExport;
@@ -122,15 +174,49 @@ export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposab
       await this.publish(this.history.openRoot(request.structId));
       return;
     }
+    if (request.type === 'resolveIncomplete' && typeof request.requestId === 'string' && request.requestId.length <= 128
+        && typeof request.structId === 'string' && typeof request.structName === 'string'
+        && (request.layoutDigest === undefined || (typeof request.layoutDigest === 'string' && /^[a-f0-9]{16}$/.test(request.layoutDigest)))) {
+      const response = { type: 'incompleteResolved' as const, requestId: request.requestId, structId: request.structId };
+      const entry = this.history.current();
+      const record = entry?.dataset.structs.find((item) => item.id === request.structId && item.name === request.structName);
+      if (!entry || !record || (!record.incomplete && !request.layoutDigest)) {
+        await this.post({ ...response, message: 'This type is no longer available for resolution.' });
+        return;
+      }
+      try {
+        const result = await this.backend.resolveIncompleteType(entry.dataset, record, request.layoutDigest);
+        const current = this.history.current();
+        if (current?.history.currentId !== entry.history.currentId || !current.dataset.structs.includes(record)) {
+          await this.post({ ...response, message: 'The current graph has changed. Try resolving the type again.' });
+          return;
+        }
+        const { struct } = result;
+        const revision = struct && this.history.patchCurrentDataset((dataset) =>
+          mergeResolvedStructs(dataset, struct, result.extraStructs))?.history.revision;
+        await this.post({ ...response, ...result, revision });
+      } catch (error) {
+        this.output.appendLine(`Workspace index resolution: ${String(error)}`);
+        await this.post({ ...response, message: 'Cannot resolve this type from the Workspace Struct Index. Try again.' });
+      }
+      return;
+    }
+    if (request.type === 'openSourceLocation' && typeof request.file === 'string' && typeof request.line === 'number') {
+      const { file, line, column } = request;
+      const matches = (source?: SourceLocation) =>
+        source?.file === file && source.line === line && (column === undefined || source.column === column);
+      const knownSource = this.history.current()?.dataset.structs.some((record) =>
+        matches(record.source) || record.fields.some((field) => matches(field.source))
+        || record.layoutVariants?.some((variant) => matches(variant.source)
+          || variant.occurrences.some((occurrence) => matches(occurrence.definedAt)))
+        || (!record.source && record.resolvedOrigin?.headerFile === file && line === 1 && (column === undefined || column === 1)));
+      if (knownSource) await this.openSourceLocation(file, line, column ?? 1);
+      return;
+    }
     if (request.type === 'openSource' && typeof request.structId === 'string') {
       const record = this.history.current()?.dataset.structs.find((struct) => struct.id === request.structId);
       const source = request.fieldId ? record?.fields.find((field) => field.id === request.fieldId)?.source : record?.source;
-      if (!source) return;
-      try {
-        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(source.file));
-        const position = new vscode.Position(Math.max(0, source.line - 1), Math.max(0, source.column - 1));
-        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, selection: new vscode.Range(position, position) });
-      } catch (error) { void vscode.window.showErrorMessage(`Cannot navigate to source: ${String(error)}`); }
+      if (source) await this.openSourceLocation(source.file, source.line, source.column);
       return;
     }
     if (request.type !== 'loadDataset' || typeof request.requestId !== 'string' || request.requestId.length > 128) return;
@@ -138,12 +224,20 @@ export class GraphSidebar implements vscode.WebviewViewProvider, vscode.Disposab
     try {
       const document = this.history.current();
       await this.post(document
-        ? { type: 'dataset', requestId: request.requestId, ...document }
+        ? { type: 'dataset', requestId: request.requestId, ...document, indexBuildState: this.indexBuild }
         : { type: 'empty', requestId: request.requestId });
     } catch (error) {
       this.output.appendLine(`Failed to load dataset: ${String(error)}`);
       await this.post({ type: 'error', requestId: request.requestId, message: 'Cannot load structure data. Try again.' });
     }
+  }
+
+  private async openSourceLocation(file: string, line: number, column: number): Promise<void> {
+    try {
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const position = new vscode.Position(Math.max(0, line - 1), Math.max(0, column - 1));
+      await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, selection: new vscode.Range(position, position) });
+    } catch (error) { void vscode.window.showErrorMessage(`Cannot navigate to source: ${String(error)}`); }
   }
 
   private async post(message: ExtensionMessage): Promise<void> {

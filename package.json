@@ -84,6 +84,11 @@
         "category": "Kernel Struct Graph"
       },
       {
+        "command": "kernelStructGraph.listConflicts",
+        "title": "List Conflicting Struct Definitions",
+        "category": "Kernel Struct Graph"
+      },
+      {
         "command": "kernelStructGraph.findOwners",
         "title": "Find Struct Owners",
         "category": "Kernel Struct Graph"

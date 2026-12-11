@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { deviceModelHeader } from '../fixtures/compileDatabaseExample';
 
 // Only the desktop VS Code API is replaced; the parser and renderer are real.
 async function createHost(page: Page | undefined, sourceFile?: string, trusted = true, options: {
@@ -10,6 +11,7 @@ async function createHost(page: Page | undefined, sourceFile?: string, trusted =
   cursorOffset?: number; selection?: { start: number; end: number }; content?: string;
   exportFormat?: 'png' | 'svg'; cancelSave?: boolean;
   queryName?: string; member?: string;
+  indexAll?: boolean;
   clangArgs?: string[]; filterChoices?: (string | undefined)[]; failSettingsWrite?: boolean;
 } = {}) {
   const require = createRequire(path.resolve('package.json'));
@@ -111,6 +113,7 @@ async function createHost(page: Page | undefined, sourceFile?: string, trusted =
       showInputBox: async (params: any) => params.prompt.includes('Member name') ? options.member ?? '' : options.queryName ?? options.selectedName ?? 'pci_driver',
       showSaveDialog: async (params: any) => options.cancelSave ? undefined : params.defaultUri,
       showQuickPick: async (items: any[]) => { pickers.push(items); return items.find((item) => item.value === options.exportFormat && options.exportFormat)
+        ?? items.find((item) => options.indexAll && item.all === true)
         ?? items.find((item) => options.translationUnit && item.entry?.file === options.translationUnit)
         ?? items.find((item) => item.entry?.output === options.output && options.output)
         ?? items.find((item) => item.struct?.name === (options.selectedName ?? 'pci_driver')) ?? items[0]; },
@@ -136,7 +139,8 @@ async function createHost(page: Page | undefined, sourceFile?: string, trusted =
     extension = require(entry);
   } finally { Module._load = originalLoad; }
   const subscriptions: { dispose(): void }[] = [];
-  extension.activate({ extensionUri: uri(process.cwd()), subscriptions, storageUri: uri(path.resolve(`artifacts/e2e-cache/${Date.now()}-${Math.random().toString(16).slice(2)}`)) });
+  const storagePath = path.resolve(`artifacts/e2e-cache/${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  extension.activate({ extensionUri: uri(process.cwd()), subscriptions, storageUri: uri(storagePath) });
   const deactivate = extension.deactivate;
   extension = { activate: extension.activate, deactivate: () => { deactivate(); view.dispose(); subscriptions.forEach((item) => item.dispose()); } };
   await page?.exposeFunction('structGraphHostMessage', async (message: unknown) => {
@@ -164,8 +168,14 @@ async function createHost(page: Page | undefined, sourceFile?: string, trusted =
     await route.fulfill({ body: await readFile(`dist/webview/assets/${file}`), contentType: file.endsWith('.css') ? 'text/css' : 'application/javascript' });
   });
   await page?.route('**/host-webview', (route) => route.fulfill({ body: view.webview.html, contentType: 'text/html' }));
-  return { commands, view, navigation, errors, errorActions, settingsWrites, browserErrors, extension, pickers, writes,
+  return { commands, view, navigation, errors, errorActions, settingsWrites, browserErrors, extension, pickers, writes, storagePath,
     loadDataset: () => receive!({ type: 'loadDataset', requestId: 'host-test' }),
+    sendMessage: async (message: { type: string; requestId?: string; [key: string]: unknown }) => {
+      response = undefined;
+      await receive!(message);
+      if (message.requestId) await expect.poll(() => response?.requestId).toBe(message.requestId);
+      return response;
+    },
     get views() { return views; },
     get panels() { return panels; }, get reveals() { return reveals; },
     get dataset() { return dataset; },
@@ -198,6 +208,97 @@ test('unknown argument action saves exact filters and retries the original selec
     const report = JSON.parse(host.navigation.at(-1)!.document.getText());
     expect(report.failed).toBe(0);
     expect(report.results[0].compilation.userRemovedArguments).toEqual(['-fksg-unknown-one', '-fksg-unknown-two']);
+  } finally { host.extension.deactivate(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('resolves indexed variants through the sidebar and patches the active reading entry', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'ksg-resolve-host-'));
+  const current = path.join(directory, 'current.c');
+  const near = path.join(directory, 'near.c');
+  const far = path.join(directory, 'far.c');
+  await writeFile(current, 'struct item; struct root { struct item *next; };');
+  await writeFile(near, 'struct child { int value; }; struct item { struct child member; };');
+  await writeFile(far, 'struct item { long value[8]; };');
+  await writeFile(path.join(directory, 'compile_commands.json'), JSON.stringify([current, near, far].map((file) => ({
+    directory, file, arguments: ['clang', ...(file === far ? ['-DFAR=1'] : []), '-c', file],
+  }))));
+  const host = await createHost(undefined, current, true, { workspace: directory, selectedName: 'root', indexAll: true });
+  try {
+    await host.commands.get('kernelStructGraph.viewStructMap')!();
+    const first = await host.sendMessage({ type: 'loadDataset', requestId: 'first' });
+    const forward = first.dataset.structs.find((record: any) => record.name === 'item');
+    expect(forward.incomplete).toBe(true);
+    expect(first.dataset.indexAvailable).toBeUndefined();
+    await host.commands.get('kernelStructGraph.buildIndex')!();
+    const indexed = await host.sendMessage({ type: 'loadDataset', requestId: 'indexed' });
+    expect(indexed.history.currentId).toBe(first.history.currentId);
+    expect(indexed.dataset.indexAvailable).toBe(true);
+    expect(indexed.dataset.structs.find((record: any) => record.id === forward.id).indexCandidateCount).toBe(2);
+    const resolve = (requestId: string, layoutDigest?: string) => host.sendMessage({
+      type: 'resolveIncomplete', requestId, structId: forward.id, structName: forward.name, layoutDigest,
+    });
+    const result = await resolve('resolve');
+    expect(result).toMatchObject({ type: 'incompleteResolved', struct: { id: forward.id, hasConflict: true,
+      resolvedOrigin: { sourceTu: near } } });
+    expect(result.struct.fields[0].targetStructId).toBe(result.extraStructs[0].id);
+    await host.sendMessage({ type: 'openSourceLocation', file: near, line: result.struct.source.line, column: result.struct.source.column });
+    await expect.poll(() => host.navigation.at(-1)?.document.uri.fsPath).toBe(near);
+    const alternate = result.struct.layoutVariants.find((variant: any) => variant.layoutDigest !== result.struct.layoutDigest);
+    const switched = await resolve('switch', alternate.layoutDigest);
+    expect(switched.struct).toMatchObject({ id: forward.id, layoutDigest: alternate.layoutDigest, resolvedOrigin: { sourceTu: far } });
+    const last = await host.sendMessage({ type: 'loadDataset', requestId: 'after-switch' });
+    expect(last.history.currentId).toBe(first.history.currentId);
+    expect(last.dataset.structs.find((record: any) => record.id === forward.id).layoutDigest).toBe(alternate.layoutDigest);
+    await host.commands.get('kernelStructGraph.listConflicts')!();
+    expect(JSON.parse(host.navigation.at(-1)!.document.getText())).toMatchObject({ name: 'item', hasConflict: true });
+    expect(host.errors).toEqual([]);
+  } finally { host.extension.deactivate(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('builds the workspace index from an incomplete field and browses conflicts from the graph', async ({ page }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'ksg-index-webview-'));
+  const current = path.join(directory, 'current.c');
+  const first = path.join(directory, 'first.c');
+  const second = path.join(directory, 'second.c');
+  await writeFile(current, 'struct item; struct root { struct item *next; };');
+  await writeFile(first, 'struct item { int value; };');
+  await writeFile(second, 'struct item { long value[4]; };');
+  await writeFile(path.join(directory, 'compile_commands.json'), JSON.stringify([current, first, second].map((file) => ({
+    directory, file, arguments: ['clang', ...(file === second ? ['-DWIDE=1'] : []), '-c', file],
+  }))));
+  const host = await createHost(page, current, true, { workspace: directory, selectedName: 'root' });
+  try {
+    await host.commands.get('kernelStructGraph.viewStructMap')!();
+    await page.goto('/host-webview');
+    const root = page.getByRole('article', { name: 'struct root', exact: true });
+    const history = page.getByLabel('Reading history');
+    const entryId = await history.inputValue();
+    await root.getByRole('button', { name: 'Incomplete (Build Index to resolve)', exact: true }).click();
+    const index = page.getByRole('region', { name: 'Workspace Index', exact: true });
+    await expect(index.getByLabel('Index scope')).toHaveValue('representative');
+    await expect(index.getByLabel('Analysis depth')).toHaveValue('types');
+    await index.getByLabel('Index scope').selectOption('all');
+    await index.getByLabel('Analysis depth').selectOption('relationships');
+    const initialPickerCount = host.pickers.length;
+    await index.getByRole('button', { name: 'Build Workspace Struct Index' }).click();
+    await expect(index.getByRole('status')).toHaveText('Index build complete. 3 indexed · 0 cached · 0 failed.');
+    expect(host.pickers).toHaveLength(initialPickerCount);
+    expect(JSON.parse(await readFile(path.join(host.storagePath, 'index-report.json'), 'utf8'))).toMatchObject({
+      mode: 'all', relationships: true, passed: 3,
+    });
+    await expect(history).toHaveValue(entryId);
+    await expect(history.locator('option')).toHaveCount(1);
+    await index.getByRole('button', { name: 'List Conflicting Struct Definitions' }).click();
+    await expect.poll(() => {
+      const document = host.navigation.at(-1)?.document;
+      return document && JSON.parse(document.getText()).name;
+    }).toBe('item');
+    await page.getByRole('button', { name: 'Workspace Index', exact: true }).click();
+    await root.getByRole('button', { name: 'Expand pointer target for next' }).click();
+    const target = page.getByRole('article', { name: 'struct item', exact: true });
+    await expect(target.getByRole('button', { name: 'Resolved from first.c' })).toBeVisible();
+    expect(host.errors).toEqual([]);
+    expect(host.browserErrors).toEqual([]);
   } finally { host.extension.deactivate(); await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -504,7 +605,7 @@ test('keeps source-command history live without reloading the webview and uses t
 
 test('labels and restores same-name types from distinct 32-bit and 64-bit contexts', async ({ page }) => {
   const options = { selectedName: 'model_driver', output: 'driver64.o' };
-  const host = await createHost(page, path.resolve('examples/compile_database/include/device_model.h'), true, options);
+  const host = await createHost(page, deviceModelHeader, true, options);
   await host.commands.get('kernelStructGraph.analyzeFile')!();
   await page.goto('/host-webview');
   const root = page.getByRole('article', { name: 'struct model_driver', exact: true });
@@ -707,7 +808,7 @@ test('discovers a build database and displays its working directory and CONFIG s
 });
 
 test('analyzes a header through the chosen 32-bit translation unit', async ({ page }) => {
-  const file = path.resolve('examples/compile_database/include/device_model.h');
+  const file = deviceModelHeader;
   const host = await createHost(page, file, true, { selectedName: 'model_driver', output: 'driver32.o' });
   await host.commands.get('kernelStructGraph.analyzeFile')!();
   expect(host.errors).toEqual([]);

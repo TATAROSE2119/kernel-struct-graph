@@ -1,10 +1,10 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import type { FieldKind } from '../../../shared/types';
 import { computeMemoryLayout, formatBits } from '../../../shared/layout';
 import { embeddedOccurrenceId, fieldHandleId, fieldRelationKind, occurrenceDomId, summaryHandleId,
   type NodeView, type RecordProjection, type RelationKind } from '../graph/model';
-import { fieldKindLabels, fieldKinds } from '../graph/fieldKinds';
+import { fieldKindLabels, fieldKinds, type PointerStatus } from '../graph/fieldKinds';
 import { PAGE_SIZE } from '../graph/nodeContent';
 import { FieldRow } from './FieldRow';
 import { MemoryLayout } from './MemoryLayout';
@@ -15,6 +15,10 @@ export interface RecordActions {
   expand: (id: string, fieldIds: string[], kind: RelationKind) => void;
   collapse: (id: string) => void;
   source: (typeId: string, fieldId?: string) => void;
+  sourceLocation: (file: string, line: number, column?: number) => void;
+  selectVariant: (structId: string, structName: string, layoutDigest: string) => void;
+  pointerStatus: (targetId: string) => PointerStatus | undefined;
+  openIndex?: () => void;
   page: (id: string, page: number) => void;
   filter: (id: string, filter: string) => void;
   kinds: (id: string, kinds: FieldKind[]) => void;
@@ -24,26 +28,32 @@ interface Props { record: RecordProjection; actions: RecordActions; availableTyp
 function RecordFilters({ record, actions }: Pick<Props, 'record' | 'actions'>) {
   const { struct, view, filter, kindFilters } = record;
   const scopeName = record.memberPath || struct.name;
-  const controls = <>
+  const counts = new Map<FieldKind, number>();
+  for (const field of struct.fields) counts.set(field.kind, (counts.get(field.kind) ?? 0) + 1);
+  const embedded = record.fieldPath.length > 0;
+  const [openOverride, setOpenOverride] = useState<boolean>();
+  // Inline filters stay closed until opened or applied, so expanding members has a small footprint.
+  const open = openOverride ?? (!!filter || !!kindFilters.length || (!embedded && (struct.fields.length > 6 || counts.size >= 3)));
+  const toggleKind = (kind: FieldKind) => actions.kinds(record.id,
+    kindFilters.includes(kind) ? kindFilters.filter((value) => value !== kind) : [...kindFilters, kind]);
+  const emptyValues = !counts.has('scalar') && struct.fields.length > 0;
+  return <details className={`record-filters nodrag nopan${embedded ? ' embedded-filters' : ''}`} open={open}>
+    <summary onClick={(event) => { event.preventDefault(); setOpenOverride(!open); }}>Filter members</summary>
     <div className="node-kind-filter nodrag nopan" role="group" aria-label={`${scopeName} field type filters`}>
-      <div className="kind-filter-heading"><span>Show only</span><span>Select multiple</span></div>
-      <div className="kind-filter-options">
-        <button aria-pressed={!kindFilters.length} onClick={() => actions.kinds(record.id, [])}>All</button>
-        {fieldKinds.map((kind) => <button key={kind} aria-pressed={kindFilters.includes(kind)} onClick={() => actions.kinds(record.id,
-          kindFilters.includes(kind) ? kindFilters.filter((value) => value !== kind) : [...kindFilters, kind])}>
-          {fieldKindLabels[kind]} <span aria-hidden="true">{struct.fields.filter((field) => field.kind === kind).length}</span>
+      <button aria-pressed={!kindFilters.length} onClick={() => actions.kinds(record.id, [])}>All</button>
+      {fieldKinds.filter((kind) => (kind !== 'scalar' || !emptyValues) && (counts.has(kind) || kindFilters.includes(kind))).map((kind) =>
+        <button key={kind} aria-pressed={kindFilters.includes(kind)} onClick={() => toggleKind(kind)}>
+          {fieldKindLabels[kind]} <span aria-hidden="true">{counts.get(kind) ?? 0}</span>
         </button>)}
-      </div>
+      {emptyValues && <button className="empty-values-filter" title="Show scalar fields (none in this type)"
+        aria-pressed={kindFilters.includes('scalar')} onClick={() => toggleKind('scalar')}>{fieldKindLabels.scalar}</button>}
     </div>
     {view === 'fields' && (struct.fields.length > PAGE_SIZE || filter) && <div className="node-search nodrag nopan">
       <input aria-label={`Filter fields in ${scopeName}`} placeholder="Filter by field name or type…" value={filter} maxLength={200}
         onChange={(event) => actions.filter(record.id, event.target.value)} />
       {filter && <button aria-label={`Clear field filter for ${scopeName}`} onClick={() => actions.filter(record.id, '')}>×</button>}
     </div>}
-  </>;
-  return record.fieldPath.length ? <details className="embedded-filters nodrag nopan" open={!!filter || kindFilters.length > 0}>
-    <summary>Filter members</summary>{controls}
-  </details> : controls;
+  </details>;
 }
 
 export function EmbeddedRecord(props: Props) {
@@ -68,13 +78,15 @@ export function EmbeddedRecord(props: Props) {
 }
 
 export function RecordContent({ record, actions, availableTypes, focusedId }: Props) {
-  const { struct, view, content, expanded, filter, kindFilters } = record;
+  const { struct, view, content, expanded, kindFilters } = record;
   const layout = computeMemoryLayout(struct), hasLayout = view === 'layout' && layout.complete;
   const expandable = new Set(struct.fields.filter((field) => field.targetStructId && availableTypes.has(field.targetStructId)).map((field) => field.id));
   const canExpand = (id: string) => expandable.has(id);
   const related = content.matchingFields.filter((field) => canExpand(field.id));
   const embedded = related.filter((field) => fieldRelationKind(field) === 'embedded');
   const pointers = related.filter((field) => fieldRelationKind(field) === 'pointer');
+  const pointerStatus = (field: typeof struct.fields[number]) =>
+    fieldRelationKind(field) === 'pointer' && field.targetStructId ? actions.pointerStatus(field.targetStructId) : undefined;
   const hiddenPointers = struct.fields.filter((field) => canExpand(field.id) && fieldRelationKind(field) === 'pointer' && !content.visibleFieldIds.has(field.id));
   const hiddenRelations = hiddenPointers.filter((field) => expanded.includes(field.id)).length;
   const renderEmbedded = (child: RecordProjection) => <EmbeddedRecord record={child} actions={actions} availableTypes={availableTypes} focusedId={focusedId} />;
@@ -87,13 +99,15 @@ export function RecordContent({ record, actions, availableTypes, focusedId }: Pr
         <button role="tab" aria-selected={view === 'layout'} onClick={() => actions.view(record.id, 'layout')}>Memory Layout</button>
       </div>
       <RecordFilters record={record} actions={actions} />
-      {hasLayout ? <MemoryLayout record={record} canExpand={canExpand} onToggle={(fieldId) => actions.toggle(record.id, fieldId)}
+      {hasLayout ? <MemoryLayout record={record} canExpand={canExpand} pointerStatus={pointerStatus} onOpenIndex={actions.openIndex}
+        onToggle={(fieldId) => actions.toggle(record.id, fieldId)}
         onSource={(fieldId) => actions.source(struct.id, fieldId)} renderEmbedded={renderEmbedded} /> : <>
         {view === 'layout' && <div className="layout-unknown">Layout unknown. Field relationships remain available.</div>}
         {struct.incomplete && <div className="layout-unknown">Only a forward declaration is available. Size and layout are unknown.</div>}
         <div className="field-list">{record.rows.map((row) => row.field && <Fragment key={row.id}>
           <FieldRow field={row.field} expanded={expanded.includes(row.field.id)} expandable={canExpand(row.field.id)}
             embedded={fieldRelationKind(row.field) === 'embedded'} handleId={fieldHandleId(record.id, row.field.id)}
+            pointerStatus={pointerStatus(row.field)} onOpenIndex={actions.openIndex}
             controlsId={occurrenceDomId(embeddedOccurrenceId(record.id, row.field.id))}
             onToggle={() => actions.toggle(record.id, row.field!.id)} onSource={() => actions.source(struct.id, row.field!.id)} />
           {row.child && renderEmbedded(row.child)}
