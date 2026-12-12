@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-An interactive VS Code visualizer for exploring C structs, nested ownership, pointer chains, and exact memory layouts in Linux kernel, driver, and systems C codebases.
+An interactive VS Code visualizer for exploring C structs, nested ownership, pointer chains, and exact memory layouts across **general C projects** — from user-space libraries and embedded firmware to drivers and the Linux kernel.
 
 **MIT Licensed · VS Code 1.106+ · Bundled libclang 18**
 
@@ -10,7 +10,7 @@ An interactive VS Code visualizer for exploring C structs, nested ownership, poi
 
 ## What Problem It Solves
 
-Reading Linux kernel and large C projects usually requires jumping across dozens of headers and mentally reconstructing:
+Reading large C codebases (Linux kernel, drivers, RTOS/embedded firmware, databases, networking stacks, and system libraries) usually requires jumping across dozens of headers and mentally reconstructing:
 
 - **Nested structure & pointer graphs** — distinguishing inline embedded structs from external pointer references, shared targets, and cycles.
 - **Real ABI memory layouts** — struct sizes, alignment, bit offsets, and internal padding depend on target architecture and `CONFIG_*` macros, not raw header text.
@@ -48,10 +48,27 @@ VS Code Webview (React Flow)
    - In a C/H file, right-click a struct type, variable, or member and select **View Struct Map**.
    - Use **▸ / ▾** to expand embedded structs inline, **→** to follow pointer targets, and switch between **Fields** and **Memory Layout**.
    - Click **Export Image** or **Copy Image** to share the current graph, or run **Open Demo Graph** to try it without local parsing dependencies.
-   - For Linux kernel trees, generate a compilation database first:
+   - Generate `compile_commands.json` for accurate cross-file includes, macros, and target ABI (optional for simple self-contained files, which can use `kernelStructGraph.clangArgs`):
      ```bash
+     # General Make / autotools / custom build projects (using Bear)
+     bear -- make
+
+     # CMake projects
+     cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+     # Linux kernel trees (after building relevant objects)
      python3 scripts/clang-tools/gen_compile_commands.py -o compile_commands.json
      ```
+
+## Scope & Boundaries
+
+Despite its name, **Kernel Struct Graph is designed for most C projects, not only the Linux kernel**:
+
+- **Broad C project support**: Works on Linux kernel, device drivers, embedded/RTOS firmware, system libraries, and user-space C applications—either backed by `compile_commands.json` or standalone manual arguments (`kernelStructGraph.clangArgs`).
+- **C language focus**: Targets C (`.c` / `.h`) structs, unions, bitfields, arrays, and function pointers; C++-specific constructs (classes, templates, inheritance) are out of scope.
+- **Context-bound accuracy**: Sizes, alignment, bit offsets, and padding reflect the active translation unit, target ABI, and preprocessor macros (`-D` / `CONFIG_*`). Incomplete forward declarations remain unknown until resolved via the workspace index; header files are parsed through a translation unit that includes them.
+- **Compiler & GCC compatibility**: Powered by bundled **libclang 18**. GCC and cross-compilation builds are supported (with optional `kernelStructGraph.queryDrivers` for trusted toolchain headers/targets and `kernelStructGraph.removeArgs` to filter unsupported flags), though GCC plugins or Clang-incompatible compiler extensions may still fail to parse. Optional DWARF/BTF verification (`pahole`) can cross-check layouts against an actual build artifact.
+- **Static relationship evidence**: `container_of`, list ownership, callback bindings, and member-flow queries are bounded static analyses with source locations—they do not perform full runtime pointer-aliasing or path-sensitive analysis.
 
 ## Supported Platforms
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.2 — General C project documentation and boundaries
+
+- Clarify in both `README.md` and `README.zh-CN.md` that Kernel Struct Graph
+  supports general C projects (embedded/RTOS firmware, drivers, system libraries,
+  and user-space C applications), not only the Linux kernel.
+- Document generating `compile_commands.json` with Bear (`bear -- make`) and
+  CMake (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`) alongside the Linux kernel helper,
+  as well as manual `kernelStructGraph.clangArgs` usage for standalone files.
+- Add an explicit **Scope & Boundaries** section covering C language focus,
+  compilation-context accuracy, GCC/Clang compatibility, optional `pahole`
+  verification, and static relationship analysis boundaries.
+
 ## 1.0.1 — Theme adaptation, export parity, and edge layout polish
 
 - Adapt the graph UI, React Flow color mode, semantic field colors, MiniMap, and
